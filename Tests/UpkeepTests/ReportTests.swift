@@ -2,8 +2,19 @@ import Foundation
 import Testing
 @testable import Upkeep
 
+private let runner = RunnerInfo(
+    owner: "example",
+    label: "org.example.maintenance",
+    targets: [
+        .init(id: "server", minimumFiles: 3, preset: .react, deployment: "Online"),
+        .init(id: "client", minimumFiles: 12, preset: .react),
+        .init(id: "docs.example", minimumFiles: 1, preset: .react),
+        .init(id: "widget", minimumFiles: 2, preset: .expo),
+    ]
+)
+
 private func report(_ fields: String) throws -> Report {
-    try JSONDecoder().decode(Report.self, from: Data("{\"repo\":\"chessy\",\(fields)}".utf8))
+    try Report.decode(Data("{\"repo\":\"client\",\(fields)}".utf8), runner: runner)
 }
 
 @Test func proposalFailureTakesPriorityOverDryRunReview() throws {
@@ -40,7 +51,7 @@ private let update = #"{"name":"lint","current":"1","latest":"2","major":true}"#
 private let suite = String(repeating: "b", count: 64)
 private let baseline = #"""
     {"warnings":[],"checks":{"passed":["test"],"failed":[],"warnings":[],
-    "tests":{"passed":635,"total":635,"skipped":0,"files":45,"suite":"\#(suite)"}}}
+    "tests":{"passed":80,"total":80,"skipped":0,"files":12,"suite":"\#(suite)"}}}
     """#
 private let proposal = #"""
     "dependenciesChecked":12,"changes":[\#(update)],"deferred":[],"baseline":\#(baseline),"updated":\#(baseline),
@@ -85,8 +96,8 @@ private let publication = #"""
 
     let ready = #"\#(proposal),"live":false,"outcome":"would push","reasons":[]"#
 
-    for counts in [#""total":634,"skipped":0"#, #""total":635,"skipped":1"#] {
-        let inconsistent = ready.replacing(#""total":635,"skipped":0"#, with: counts)
+    for counts in [#""total":79,"skipped":0"#, #""total":80,"skipped":1"#] {
+        let inconsistent = ready.replacing(#""total":80,"skipped":0"#, with: counts)
 
         #expect(try report(inconsistent).status == .invalid)
     }
@@ -102,7 +113,7 @@ private let publication = #"""
         for candidate in [
             baseline.replacing(suite, with: String(repeating: "c", count: 64)),
             baseline.replacing(#""test""#, with: #""lint""#),
-            baseline.replacing(#""files":45,"#, with: ""),
+            baseline.replacing(#""files":12,"#, with: ""),
             baseline.replacing(#""skipped":0,"#, with: ""),
         ] {
             let changed = fields.replacing(#""updated":\#(baseline)"#, with: #""updated":\#(candidate)"#)
@@ -110,7 +121,7 @@ private let publication = #"""
             #expect(try report(changed).status == .invalid)
         }
 
-        #expect(try report(fields.replacing("45", with: "44")).status == .invalid)
+        #expect(try report(fields.replacing(#""files":12"#, with: #""files":11"#)).status == .invalid)
         #expect(try report(fields.replacing(suite, with: "")).status == .invalid)
         #expect(try report(fields.replacing("approve", with: "pr")).status == .invalid)
         #expect(try report(fields.replacing("clear", with: "unsafe")).status == .invalid)
@@ -150,7 +161,7 @@ private let publication = #"""
 
 @Test func onlyAnActiveQuarterCanAwaitDeployment() throws {
     let manager = FileManager.default
-    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+    let root = try temporaryFolder()
     let now = Date(timeIntervalSince1970: 1_800_000_000)
     let quarter = try #require(Schedule.dueQuarter(at: now))
     let live = root.appending(path: quarter)
@@ -158,33 +169,39 @@ private let publication = #"""
     defer { try? manager.removeItem(at: root) }
 
     let json = #"""
-        {"repo":"canasta-stats","quarter":"\#(quarter)",\#(publication),\#(proposal),"outcome":"pushed","reasons":[]}
+        {"repo":"server","quarter":"\#(quarter)",\#(publication),\#(proposal),"outcome":"pushed","reasons":[]}
         """#
-    let file = live.appending(path: "canasta-stats.json")
+    let file = live.appending(path: "server.json")
     try Data(json.utf8).write(to: file)
     try manager.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
-    try Data().write(to: live.appending(path: "canasta-stats.claimed"))
+    try Data().write(to: live.appending(path: "server.claimed"))
 
-    let active = History.read(at: root, now: now, schedule: .active)
+    let active = History.read(at: root, runner: runner, now: now, schedule: .active)
 
     #expect(active.latest?.isRunning == true)
     #expect(active.latest?.hasProblem == false)
-    #expect(History.read(at: root, now: now, schedule: .loaded).latest?.rows.first?.status == .deployment)
+    #expect(
+        History.read(at: root, runner: runner, now: now, schedule: .loaded).latest?.rows.first?.status
+            == .deployment
+    )
 
-    let later = History.read(at: root, now: now.addingTimeInterval(7200), schedule: .active)
+    let later = History.read(at: root, runner: runner, now: now.addingTimeInterval(7200), schedule: .active)
 
     #expect(later.latest?.hasProblem == true)
 
     try Data(json.replacing("pushed", with: "pushed; check deployment").utf8).write(to: file)
     try manager.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
 
-    #expect(History.read(at: root, now: now, schedule: .active).latest?.rows.first?.status == .deployment)
+    #expect(
+        History.read(at: root, runner: runner, now: now, schedule: .active).latest?.rows.first?.status
+            == .deployment
+    )
 }
 
 @Test func countsCreatedPullRequestEvenWhenChecksFailed() throws {
     let fields = #"""
         \#(publication),\#(proposal),"outcome":"opened PR","reasons":["Review"],
-        "url":"https://github.com/calumgould/chessy/pull/34"
+        "url":"https://github.com/example/client/pull/34"
         """#
     let failed = try report(fields.replacing(#""failed":[]"#, with: #""failed":["lint"]"#))
     let row = ResultRow(id: failed.repo, status: failed.status, report: failed)
@@ -197,7 +214,7 @@ private let publication = #"""
 
 @Test func onlyOffersCanonicalPublishedLinks() throws {
     let sha = String(repeating: "a", count: 40)
-    let prefix = "https://github.com/calumgould/chessy/"
+    let prefix = "https://github.com/example/client/"
     let result = try report(
         #"""
         "live":true,"outcome":"opened PR","url":"\#(prefix)pull/34","sha":"\#(sha)"
@@ -208,9 +225,9 @@ private let publication = #"""
     #expect(result.commitURL?.absoluteString == prefix + "commit/" + sha)
 
     for invalid in [
-        "https://github.com@other.test/calumgould/chessy/pull/34", "file:///tmp/x",
+        "https://github.com@other.test/example/client/pull/34", "file:///tmp/x",
         prefix + "pull/0", prefix + "pull/4?url=x", prefix + "pull/8/../4",
-        "https://github.com/calumgould/invoice-app/pull/4",
+        "https://github.com/example/widget/pull/4", "https://github.com/other/client/pull/34",
     ] {
         let bad = try report(
             #"""
@@ -233,19 +250,31 @@ private let publication = #"""
 
     let otherRepo = #"""
         {"repo":"other","live":true,"outcome":"opened PR","sha":"\#(sha)",
-        "url":"https://github.com/calumgould/other/pull/1"}
+        "url":"https://github.com/example/other/pull/1"}
         """#
-    let untrusted = try JSONDecoder().decode(Report.self, from: Data(otherRepo.utf8))
+    let untrusted = try Report.decode(Data(otherRepo.utf8), runner: runner)
 
     #expect(untrusted.pullRequestURL == nil)
     #expect(untrusted.commitURL == nil)
 }
 
+@Test func reportsCannotAuthorizeTheirOwnLinksOrPushes() throws {
+    let json = #"""
+        {"repo":"client",\#(publication),\#(proposal),"outcome":"pushed","reasons":[],
+        "deployment":"No release expected","runner":{"owner":"example","label":"org.example",
+        "targets":[{"id":"client","minimumFiles":1}]}}
+        """#
+    let report = try Report.decode(Data(json.utf8), runner: nil)
+
+    #expect(report.commitURL == nil)
+    #expect(report.status == .invalid)
+}
+
 @Test func readsMixedHistoryWithoutHidingLiveProblems() throws {
     let manager = FileManager.default
-    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+    let root = try temporaryFolder()
     let live = root.appending(path: "2026-Q4")
-    let trial = root.appending(path: "trial-1797969609390")
+    let trial = root.appending(path: "trial-1800000000000")
 
     #expect(!History.read(at: root).unavailable)
     try manager.createDirectory(at: live, withIntermediateDirectories: true)
@@ -255,53 +284,53 @@ private let publication = #"""
     try manager.createSymbolicLink(at: root.appending(path: "2026-Q3"), withDestinationURL: live)
 
     try Data(
-        #"{"repo":"chessy","live":true,"quarter":"2026-Q4","outcome":"blocked","failure":"PR assignment failed"}"#
+        #"{"repo":"client","live":true,"quarter":"2026-Q4","outcome":"blocked","failure":"PR assignment failed"}"#
             .utf8
     )
-    .write(to: live.appending(path: "chessy.json"))
-    try Data().write(to: live.appending(path: "chessy.claimed"))
-    try Data().write(to: live.appending(path: "invoice-app.claimed"))
+    .write(to: live.appending(path: "client.json"))
+    try Data().write(to: live.appending(path: "client.claimed"))
+    try Data().write(to: live.appending(path: "widget.claimed"))
     try manager.setAttributes(
         [.modificationDate: Date(timeIntervalSince1970: 1791000000)],
         ofItemAtPath: live.path
     )
 
-    let file = trial.appending(path: "canasta-stats.json")
-    try Data(#"{"repo":"canasta-stats","live":false,"outcome":"running"}"#.utf8).write(to: file)
-    try Data("{".utf8).write(to: trial.appending(path: "calumgould.com.json"))
-    try manager.createSymbolicLink(at: trial.appending(path: "chessy.json"), withDestinationURL: file)
+    let file = trial.appending(path: "server.json")
+    try Data(#"{"repo":"server","live":false,"outcome":"running"}"#.utf8).write(to: file)
+    try Data("{".utf8).write(to: trial.appending(path: "docs.example.json"))
+    try manager.createSymbolicLink(at: trial.appending(path: "client.json"), withDestinationURL: file)
     try Data(#"{"repo":"wrong","live":false,"outcome":"up to date"}"#.utf8)
-        .write(to: trial.appending(path: "invoice-app.json"))
+        .write(to: trial.appending(path: "widget.json"))
 
-    let history = History.read(at: root)
+    let history = History.read(at: root, runner: runner)
     #expect(history.runs.map(\.id) == [trial.lastPathComponent, "2026-Q4"])
-    #expect(history.latest?.rows.first { $0.id == "canasta-stats" }?.status == .running)
+    #expect(history.latest?.rows.first { $0.id == "server" }?.status == .running)
     #expect(history.latest?.rows.filter { $0.status == .unreadable }.count == 3)
-    let blocked = try #require(history.liveAlert?.rows.first { $0.id == "chessy" })
+    let blocked = try #require(history.liveAlert?.rows.first { $0.id == "client" })
     #expect(blocked.status == .unknown)
     #expect(blocked.summary.contains("Check GitHub"))
     #expect(blocked.report?.failure == "PR assignment failed")
-    #expect(history.liveAlert?.rows.first { $0.id == "invoice-app" }?.status == .unknown)
+    #expect(history.liveAlert?.rows.first { $0.id == "widget" }?.status == .unknown)
     #expect(history.liveAlert?.incomplete == true)
 
-    let later = History.read(at: root, now: Date.now.addingTimeInterval(7300))
-    #expect(later.latest?.rows.first { $0.id == "canasta-stats" }?.status == .stale)
+    let later = History.read(at: root, runner: runner, now: Date.now.addingTimeInterval(7300))
+    #expect(later.latest?.rows.first { $0.id == "server" }?.status == .stale)
 }
 
 @Test func rejectsOversizedCheckListsBeforeReview() throws {
     let manager = FileManager.default
-    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
-    let trial = root.appending(path: "trial-1797969609390")
+    let root = try temporaryFolder()
+    let trial = root.appending(path: "trial-1800000000000")
     try manager.createDirectory(at: trial, withIntermediateDirectories: true)
     defer { try? manager.removeItem(at: root) }
 
     let checks = (1...65).map { "\"check\($0)\"" }.joined(separator: ",")
     let json = #"""
-        {"repo":"chessy","live":false,"outcome":"running","updated":{"checks":{"passed":[],"failed":[\#(checks)]}}}
+        {"repo":"client","live":false,"outcome":"running","updated":{"checks":{"passed":[],"failed":[\#(checks)]}}}
         """#
-    try Data(json.utf8).write(to: trial.appending(path: "chessy.json"))
+    try Data(json.utf8).write(to: trial.appending(path: "client.json"))
 
-    let row = try #require(History.read(at: root).latest?.rows.first { $0.id == "chessy" })
+    let row = try #require(History.read(at: root, linked: ["client"]).latest?.rows.first)
     #expect(row.status == .unreadable)
     #expect(row.report == nil)
 }

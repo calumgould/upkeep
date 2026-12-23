@@ -12,6 +12,6 @@
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSDocumentsFolderUsageDescription</key><string>Upkeep checks the folder you choose and uses a source file to find your default editor.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Upkeep saves your local profile, imports logos and reads reports you choose. It reads package.json to suggest checks and uses source files to find your default editor.</string>
 </dict>
 </plist>

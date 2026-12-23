@@ -10,9 +10,10 @@ struct ProjectReview: View {
     let model: Dashboard
     let project: Project
     let batch: Batch?
+    let check: () -> Void
     @State private var tab = Tab.checks
 
-    private var row: ResultRow? { batch?.rows.first { $0.id == project.reportID } }
+    private var row: ResultRow? { batch?.row(for: project) }
     private var tracked: Bool { model.projects.contains(project) }
 
     private var missingReport: String {
@@ -22,9 +23,32 @@ struct ProjectReview: View {
     }
 
     var body: some View {
-        if let batch {
-            RunLabel(batch: batch)
+        if tracked, let preset = project.preset, preset != .local {
+            VStack(alignment: .leading, spacing: 5) {
+                HStack {
+                    Text(preset.title).font(.headline)
+                    Spacer()
+                    Button("Check project…", action: check)
+                        .disabled(!model.canRun || model.request(for: project) == nil)
+                }
+
+                if let reason = model.dryRunUnavailable {
+                    Text(reason).foregroundStyle(.secondary)
+                } else if let repository = project.repository, let owner = model.integration?.info.owner {
+                    Text("\(owner)/\(repository) · main").lineLimit(1).truncationMode(.middle).foregroundStyle(
+                        .secondary
+                    )
+                } else {
+                    Text("Edit this project to add a GitHub repository.").foregroundStyle(.secondary)
+                }
+            }
+            .font(.callout)
+            .fixedSize(horizontal: false, vertical: true)
+            .padding(12)
+            .card()
         }
+
+        if let batch { RunLabel(batch: batch) }
 
         if let row, let report = row.report {
             HStack {
@@ -52,9 +76,9 @@ struct ProjectReview: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .textSelection(.enabled)
             }
-            .frame(height: 294)
+            .frame(height: 262)
             .id(tab)
-        } else if project.reportID == nil, let path = project.path {
+        } else if row == nil, project.reportID == nil, let path = project.path {
             VStack(alignment: .leading, spacing: 8) {
                 Label("Local folder", systemImage: "folder").font(.headline)
                 Text(path).lineLimit(2).truncationMode(.middle).help(path)
@@ -74,9 +98,13 @@ struct ProjectReview: View {
         }
 
         VStack(spacing: 10) {
-            if let id = project.reportID {
+            if tracked || row != nil {
                 HStack {
-                    Text("Report: \(id)").font(.callout).foregroundStyle(.secondary)
+                    if let row {
+                        let kind = row.report?.preset?.title ?? "Report"
+                        Text("\(kind) · \(row.id)").font(.callout).foregroundStyle(.secondary).lineLimit(1)
+                    }
+
                     Spacer()
                     if tracked { ProjectButton(model: model, project: project) }
                 }
@@ -99,11 +127,9 @@ struct ProjectReview: View {
 
                 Spacer()
 
-                if project.reportID == nil && tracked { ProjectButton(model: model, project: project) }
-
                 if let file = row?.file {
                     Button {
-                        NSWorkspace.shared.activateFileViewerSelecting([file])
+                        if LocalFile.isRegular(file) { NSWorkspace.shared.activateFileViewerSelecting([file]) }
                     } label: {
                         Label("Show report", systemImage: "folder")
                     }
@@ -123,6 +149,8 @@ struct ProjectReview: View {
     private func decision(for row: ResultRow, report: Report) -> String {
         switch row.status {
         case .stale, .unknown, .invalid, .deploying, .deployment: return row.summary
+        case .failed where report.single:
+            return report.updated?.checks.hasFailures == true ? "Proposal checks failed" : "Baseline checks failed"
         case .failed where report.live && report.pullRequestURL == nil: return "Check the live run on GitHub"
         case .failed where report.outcome == "would push": return "The checks don’t support a push"
         case .blocked: return "The runner stopped this project"

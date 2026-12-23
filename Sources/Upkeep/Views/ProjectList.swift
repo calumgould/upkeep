@@ -2,21 +2,23 @@ import SwiftUI
 
 struct ProjectList: View {
     let projects: [Project]
-    let batch: Batch?
+    let history: History
     var historical = false
     @Binding var path: [Page]
 
     var body: some View {
-        let rows = Dictionary(uniqueKeysWithValues: (batch?.rows ?? []).map { ($0.id, $0) })
-        let ordered = projects.sorted {
-            (rows[$0.reportID ?? ""]?.priority ?? 4) < (rows[$1.reportID ?? ""]?.priority ?? 4)
-        }
+        let rows = Dictionary(
+            uniqueKeysWithValues: projects.compactMap { project in
+                history.latest(for: project)?.row(for: project).map { (project.id, $0) }
+            }
+        )
+        let ordered = projects.sorted { (rows[$0.id]?.priority ?? 4) < (rows[$1.id]?.priority ?? 4) }
         let list = RowList(items: ordered) { project in
-            let row = project.reportID.flatMap { rows[$0] }
-            let summary = row?.summary ?? project.reportID ?? "Local folder"
+            let row = rows[project.id]
+            let summary = row?.summary ?? project.preset?.title ?? project.reportID ?? "Local folder"
 
             Button {
-                path.append(.project(project, historical ? batch?.id : nil))
+                path.append(.project(project, historical ? history.latest?.id : nil))
             } label: {
                 HStack(spacing: 10) {
                     ProjectIcon(project: project)
@@ -50,12 +52,12 @@ struct ProjectList: View {
     }
 }
 
-private struct ProjectIcon: View {
+struct ProjectIcon: View {
     let project: Project
 
     var body: some View {
         ZStack {
-            if let icon = project.icon, let image = NSImage(named: icon) {
+            if let logo = project.logo, let image = NSImage(data: logo) {
                 Color.white
                 Image(nsImage: image).resizable().scaledToFit()
             } else {

@@ -25,8 +25,8 @@ struct ChecksView: View {
             }
 
         HStack(alignment: .top, spacing: 8) {
-            CheckCard(title: "Baseline", snapshot: report.baseline, names: names)
-            CheckCard(title: "Proposal", snapshot: report.updated, names: names)
+            CheckCard(title: "Baseline", snapshot: report.baseline, names: names, single: report.single)
+            CheckCard(title: "Proposal", snapshot: report.updated, names: names, single: report.single)
         }
 
         if let reasons = report.reasons, !reasons.isEmpty {

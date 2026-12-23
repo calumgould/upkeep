@@ -2,167 +2,179 @@ import Foundation
 import Testing
 @testable import Upkeep
 
-private func temporaryFolder() throws -> URL {
+func temporaryFolder() throws -> URL {
     let manager = FileManager.default
-    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+    let temp = ProcessInfo.processInfo.environment["TMPDIR"] ?? manager.temporaryDirectory.path
+    let resolved = try #require(realpath(temp, nil))
+    defer { free(resolved) }
+    let root = URL(filePath: String(cString: resolved)).appending(path: UUID().uuidString)
     try manager.createDirectory(at: root, withIntermediateDirectories: false)
     return root
 }
 
-@MainActor @Test func linksExistingReportsAndKeepsAnEmptyDashboardAcrossRestarts() throws {
+@MainActor @Test func reportsNeedAnExplicitLinkAndSurviveRemovalOnlyInTheirOwnFolder() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let file = root.appending(path: "Upkeep/projects.json")
-    let folder = root.appending(path: "Chessy")
-    let trial = root.appending(path: "trial-1797969609390")
-    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let trial = root.appending(path: "trial-1800000000000")
     try FileManager.default.createDirectory(at: trial, withIntermediateDirectories: false)
-    try Data(#"{"repo":"chessy","live":false,"outcome":"blocked"}"#.utf8)
-        .write(to: trial.appending(path: "chessy.json"))
+    let report = Data(#"{"repo":"sample.app","live":false,"outcome":"blocked"}"#.utf8)
+    try report.write(to: trial.appending(path: "sample.app.json"))
+    try report.write(to: trial.appending(path: "personal.json"))
 
-    let model = Dashboard(preferencesFile: file)
-    model.history = History.read(at: root)
+    let model = Dashboard(root: root)
+    await model.refresh()
 
-    #expect(model.projects == [.reportOnly("chessy")])
+    #expect(model.projects.isEmpty)
+    #expect(model.history.availableIDs.isEmpty)
+    #expect(model.integration == nil)
+    #expect(model.mark == .idle)
+
+    try await model.changeReports(to: root)
+
+    #expect(model.history.availableIDs == ["sample.app"])
+    #expect(model.history.runs.isEmpty)
+    #expect(model.projects.isEmpty)
 
     var draft = Project()
-    try draft.chooseFolder(folder, adding: true)
+    try draft.chooseFolder(root, adding: true)
+    #expect(draft.reportID == nil)
 
-    #expect(draft.reportID == "chessy")
-    #expect(draft.name == "Chessy")
-    #expect(!FileManager.default.fileExists(atPath: file.path))
-
+    draft.reportID = "sample.app"
     try model.save(draft)
+    await model.refresh()
+    #expect(model.history.latest?.summary == "1 blocked")
 
-    #expect(model.projects.count == 1)
+    try await model.changeReports(to: nil)
+    #expect(model.projects.first?.reportID == nil)
+    #expect(model.history.runs.isEmpty)
 
-    var linked = try #require(model.projects.first)
+    try await model.changeReports(to: root)
+    #expect(model.projects == [draft])
 
-    #expect(linked.path == folder.path)
-
-    try FileManager.default.moveItem(at: folder, to: root.appending(path: "Moved"))
-
-    #expect(Project.directory(at: folder.path) == nil)
-
-    linked.name = "My app"
-    try linked.chooseFolder(root.appending(path: "Moved"), adding: false)
-    try model.save(linked)
-    model.history = History.read(at: root)
-
-    #expect(linked.reportID == "chessy")
-    #expect(Dashboard(preferencesFile: file).projects == [linked])
-
-    try model.remove(linked)
-    let reopened = Dashboard(preferencesFile: file)
-    reopened.history = History.read(at: root)
+    try model.remove(draft)
+    let reopened = Dashboard(root: root)
+    await reopened.refresh()
 
     #expect(reopened.projects.isEmpty)
-    #expect(reopened.history.latest?.summary == "1 blocked · Incomplete")
-    #expect(reopened.history.latest?.rows.map(\.id) == Maintenance.targets)
-    #expect(FileManager.default.fileExists(atPath: root.appending(path: "Moved").path))
+    #expect(reopened.history.latest?.summary == "1 blocked")
+    #expect(try Data(contentsOf: trial.appending(path: "sample.app.json")) == report)
 }
 
-@MainActor @Test func firstEditWaitsForDiscoveryAndPreservesProjectsAcrossRefreshFailures() throws {
+@MainActor @Test func profileSwitchIsolatesProjectsAndEditorAndBlocksStaleDrafts() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let file = root.appending(path: "projects.json")
-    let model = Dashboard(preferencesFile: file)
-    let local = Project(name: "Local", path: root.path)
+    let model = Dashboard(root: root)
+    let editor = Editor(path: "/Applications/Example.app", bundleID: "example.editor")
+    let project = Project(name: "Sample", path: root.path)
+    try model.setEditor(editor)
+    try model.save(project)
+    let original = try #require(model.profile)
+    let second = try Profile.create(at: root.appending(path: "Second"))
+    model.draft = project
 
-    #expect(throws: ProjectError.discovery) { try model.save(local) }
+    await #expect(throws: ProjectError.busy) { try await model.select(second) }
 
-    model.history = History(unavailable: true)
+    model.draft = nil
+    try await model.select(second)
+    let reopened = Dashboard(root: root)
 
-    #expect(throws: ProjectError.discovery) { try model.save(local) }
-    #expect(!FileManager.default.fileExists(atPath: file.path))
+    #expect(reopened.projects.isEmpty)
+    #expect(reopened.preferences?.editor == nil)
+    #expect(reopened.profile?.folder.path == second.folder.path)
 
-    let rows = Maintenance.targets.map { ResultRow(id: $0, status: .current) }
-    model.history = History(runs: [Batch(id: "trial", date: .now, live: false, rows: rows)])
-    let draft = try #require(model.projects.first)
+    try await reopened.select(original)
+    #expect(reopened.projects == [project])
+    #expect(await Editor.preferred(for: root, override: reopened.preferences?.editor) == editor)
 
-    model.history = History(unavailable: true)
-    try model.remove(draft)
-
-    #expect(Dashboard(preferencesFile: file).projects == Maintenance.targets.dropFirst().map(Project.reportOnly))
+    try reopened.setEditor(nil)
+    #expect(Dashboard(root: root).preferences?.editor == nil)
 }
 
-@MainActor @Test func recentRunningReportsBlockDryRunsWithoutConfirmingActivity() throws {
+@MainActor @Test func customSettingsCannotEnableDryRunsOrOverrideFiles() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let model = Dashboard(preferencesFile: root.appending(path: "projects.json"))
+    let model = Dashboard(root: root)
+    let profile = try #require(model.profile)
+    let fake = Data(#"{"label":"test","owner":"example","targets":[{"id":"other","minimumFiles":1}]}"#.utf8)
+    try fake.write(to: profile.folder.appending(path: "integration.json"))
+    let project = Project(name: "Other", path: root.path, reportID: "other")
+    try model.save(project)
+    await model.refresh()
     model.schedule = .loaded
-    let running = ResultRow(id: "chessy", status: .running)
-    let trial = Batch(id: "trial", date: .now, live: false, rows: [running])
-    let live = Batch(id: "live", date: .now, live: true, rows: [running])
-    let stale = Batch(id: "old", date: .now, live: false, rows: [ResultRow(id: "chessy", status: .stale)])
+    model.confirmDryRun()
 
-    for runs in [[trial], [stale, live]] {
-        model.history = History(runs: runs)
+    #expect(!model.running)
+    #expect(!model.canRun)
+    #expect(Maintenance.verified(in: profile.folder, reports: Maintenance.reports) == nil)
+    #expect(throws: ProjectError.duplicateFolder) { try model.save(Project(name: "Duplicate", path: root.path)) }
+    #expect(throws: ProjectError.duplicateReport) { try model.save(Project(name: "Duplicate", reportID: "other")) }
+    #expect(throws: ProjectError.folder) { try model.save(Project(name: "Bad", path: "/tmp/../bad")) }
 
-        #expect(!model.busy)
-        #expect(!model.canRun)
-        #expect(model.dryRunUnavailable != nil)
+    for id in ["../other", "a/b", "personal", "CREDENTIALS", "--dry", "a\0b", "foo?bar"] {
+        #expect(throws: ProjectError.invalid) { try model.save(Project(name: "Unsafe", reportID: id)) }
     }
 
-    model.history = History(runs: [stale])
+    let file = profile.folder.appending(path: "Upkeep.json")
+    try fake.write(to: file)
 
-    #expect(model.canRun)
+    #expect(throws: ProjectError.save) { try model.remove(project) }
+    #expect(Dashboard(root: root).profile == nil)
+    #expect(try Data(contentsOf: file) == fake)
 }
 
-@MainActor @Test func localProjectsCannotChangeTheRunnerOrDuplicateOtherLinks() throws {
+@MainActor @Test func neverAdoptsExistingFoldersOrUnapprovedExternalLocations() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let file = root.appending(path: "projects.json")
-    let model = Dashboard(preferencesFile: file)
-    model.schedule = .loaded
-    model.history = History()
+    let profile = try Profile.create(at: root.appending(path: "Default"))
 
-    var project = Project()
-    try project.chooseFolder(root, adding: true)
-    try model.save(project)
+    #expect(Dashboard(root: root).profile == nil)
+    #expect(throws: ProjectError.create) { try Profile.create(at: profile.folder) }
 
-    #expect(project.reportID == nil)
-    #expect(model.mark == .idle)
-    #expect(model.history.runs.isEmpty)
-    #expect(Maintenance.targets == ["canasta-stats", "calumgould.com", "chessy", "invoice-app"])
-    #expect(Maintenance.dryArguments == [Maintenance.runner.path, "--dry"])
+    var store = ProfileStore(root: root)
+    try store.remember(profile)
+    _ = try profile.saving(Preferences(reportsPath: root.path))
 
-    project.reportID = "invoice-app"
-    try model.save(project)
+    #expect(Dashboard(root: root).profile == nil)
 
-    #expect(throws: ProjectError.duplicateFolder) {
-        try model.save(Project(name: "Duplicate", path: root.path))
-    }
+    let link = root.appending(path: "Alias")
+    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: profile.folder)
 
-    #expect(throws: ProjectError.duplicateReport) {
-        try model.save(Project(name: "Duplicate", path: root.path + "/other", reportID: "invoice-app"))
-    }
-
-    #expect(throws: ProjectError.invalid) {
-        try model.save(Project(name: "Unknown", path: root.path + "/other", reportID: "../other"))
-    }
-
-    #expect(throws: ProjectError.name) { try model.save(Project(name: "  ", path: root.path + "/other")) }
-    #expect(Dashboard(preferencesFile: file).projects == [project])
-
-    project.reportID = nil
-    try model.save(project)
-
-    #expect(model.projects == [project])
+    #expect(throws: ProjectError.folder) { try Profile.open(link) }
+    #expect(History.read(at: link.appending(path: "reports")).unavailable)
 }
 
-@MainActor @Test func corruptPreferencesAreNotOverwritten() throws {
+@MainActor @Test func explicitSelectionCanReplaceOnlyUnchangedMalformedSettings() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let file = root.appending(path: "projects.json")
-    let invalid = Data(#"{"projects":[{"id":"demo","name":"Demo","path":"../demo"}]}"#.utf8)
-    try invalid.write(to: file)
+    let file = root.appending(path: "active-profile.json")
+    try Data("{".utf8).write(to: file)
+    let model = Dashboard(root: root)
+    #expect(model.profile == nil)
 
-    let model = Dashboard(preferencesFile: file)
+    let profile = try Profile.create(at: root.appending(path: "Example"))
+    try Data("changed".utf8).write(to: file)
+    await #expect(throws: ProjectError.save) { try await model.select(profile) }
+    #expect(try Data(contentsOf: file) == Data("changed".utf8))
 
-    #expect(model.preferences == nil)
-    #expect(throws: ProjectError.invalid) { try model.save(Project(name: "Test", path: root.path)) }
-    #expect(try Data(contentsOf: file) == invalid)
+    let reopened = Dashboard(root: root)
+    try await reopened.select(profile)
+    #expect(Dashboard(root: root).profile?.folder.path == profile.folder.path)
+}
+
+@MainActor @Test func selectionConflictDoesNotLeaveAnUnapprovedEditorInTheProfile() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = Dashboard(root: root)
+    let folder = try #require(model.profile?.folder)
+    let selection = root.appending(path: "active-profile.json")
+    let other = Data("unrelated".utf8)
+    try other.write(to: selection)
+
+    #expect(throws: ProjectError.save) {
+        try model.setEditor(Editor(path: "/Applications/Example.app", bundleID: "example.editor"))
+    }
+    #expect(try Profile.open(folder).preferences.editor == nil)
+    #expect(try Data(contentsOf: selection) == other)
 }
 
 @Test func editorUsesRealSourceFilesBeforeManifestsAndSkipsLinks() throws {
@@ -190,34 +202,4 @@ private func temporaryFolder() throws -> URL {
     try FileManager.default.createSymbolicLink(at: source, withDestinationURL: package)
 
     #expect(Editor.representativeFile(in: root)?.lastPathComponent == "App.tsx")
-
-    let alias = root.appending(path: "alias")
-    try FileManager.default.createSymbolicLink(at: alias, withDestinationURL: root)
-
-    #expect(Project.directory(at: alias.path) == nil)
-}
-
-@MainActor @Test func editorOverrideSurvivesProjectChangesAndResetsToDefaults() async throws {
-    let root = try temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let file = root.appending(path: "projects.json")
-    let model = Dashboard(preferencesFile: file)
-    let editor = Editor(path: "/Applications/Example.app", bundleID: "example.editor")
-
-    #expect(await Editor.preferred(for: root, override: nil) == nil)
-
-    model.history = History()
-    try model.setEditor(editor)
-
-    let project = Project(name: "Example", path: root.path)
-    try model.save(project)
-    let reopened = Dashboard(preferencesFile: file)
-
-    #expect(await Editor.preferred(for: root, override: reopened.preferences?.editor) == editor)
-
-    try reopened.setEditor(nil)
-    let reset = Dashboard(preferencesFile: file)
-
-    #expect(reset.preferences?.editor == nil)
-    #expect(reset.projects == [project])
 }

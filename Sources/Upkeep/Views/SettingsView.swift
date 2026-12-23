@@ -3,10 +3,56 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: Dashboard
+    let editPrompts: () -> Void
     @State private var status = SMAppService.mainApp.status
     @State private var error: String?
 
     var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack {
+                SectionLabel("Local profile")
+                Spacer()
+                Button("New…") { choose(.new) }
+                Button("Open…") { choose(.open) }
+            }
+
+            if let profile = model.profile {
+                Text(profile.folder.path).lineLimit(1).truncationMode(.middle).help(profile.folder.path)
+                Divider()
+
+                HStack {
+                    SectionLabel("Reports")
+                    Spacer()
+
+                    if profile.preferences.reportsPath != nil {
+                        Button("Reset") { choose(.reset) }.help("Use the profile’s reports folder")
+                    }
+
+                    Button("Choose…") { choose(.reports) }
+                }
+
+                Text(profile.reports.path).lineLimit(1).truncationMode(.middle).help(profile.reports.path)
+            }
+
+            if let error = model.locationError { Text(error).foregroundStyle(.red) }
+        }
+        .disabled(!model.canSwitch || model.choosingLocation)
+        .padding(14)
+        .card()
+
+        Button(action: editPrompts) {
+            HStack {
+                Label("Review prompts", systemImage: "text.bubble").font(.headline)
+                Spacer()
+                Text("React & Expo").foregroundStyle(.secondary)
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(14)
+            .card()
+        }
+        .buttonStyle(HoverStyle())
+        .disabled(model.preferences == nil || !model.canSwitch || model.choosingLocation)
+
         VStack(alignment: .leading, spacing: 10) {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
@@ -22,7 +68,7 @@ struct SettingsView: View {
 
                 Button("Choose…") { Task { await model.chooseEditor() } }
             }
-            .disabled(model.choosingEditor || model.preferences == nil)
+            .disabled(model.choosingEditor || model.choosingLocation || model.preferences == nil)
 
             Text(
                 model.preferences?.editor == nil
@@ -49,7 +95,7 @@ struct SettingsView: View {
             .disabled(status == .requiresApproval || status == .notFound)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text("This only starts Upkeep. It doesn’t change the quarterly schedule.")
+            Text("This only starts Upkeep. It doesn’t start any checks.")
                 .foregroundStyle(.secondary)
 
             if status == .requiresApproval {
@@ -66,6 +112,70 @@ struct SettingsView: View {
         .onAppear { status = SMAppService.mainApp.status }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             status = SMAppService.mainApp.status
+        }
+    }
+
+    private enum Location { case new, open, reports, reset }
+
+    private func choose(_ location: Location) {
+        guard model.canSwitch, !model.choosingLocation else { return }
+
+        model.choosingLocation = true
+        model.locationError = nil
+
+        Task {
+            defer { model.choosingLocation = false }
+
+            do {
+                if location == .reset {
+                    try await model.changeReports(to: nil)
+                    return
+                }
+
+                NSApp.activate()
+
+                if location == .new {
+                    let panel = NSSavePanel()
+                    panel.title = "New Profile"
+                    panel.prompt = "Create"
+                    panel.nameFieldStringValue = "Upkeep Profile"
+
+                    guard await panel.begin() == .OK, let url = panel.url else { return }
+
+                    try await model.select(Profile.create(at: url))
+                    return
+                }
+
+                let panel = NSOpenPanel()
+                panel.canChooseFiles = false
+                panel.canChooseDirectories = true
+                panel.canCreateDirectories = false
+                panel.resolvesAliases = false
+                panel.prompt = location == .open ? "Open Profile" : "Choose Reports"
+
+                guard await panel.begin() == .OK, let url = panel.url else { return }
+
+                if location == .reports {
+                    try await model.changeReports(to: url)
+                } else {
+                    let next = try Profile.open(url)
+                    let paths = [next.preferences.reportsPath, next.preferences.editor?.path].compactMap { $0 }
+
+                    if !paths.isEmpty {
+                        let alert = NSAlert()
+                        alert.messageText = "Use this profile’s reports or editor?"
+                        alert.informativeText = paths.joined(separator: "\n")
+                        alert.addButton(withTitle: "Open Profile")
+                        alert.addButton(withTitle: "Cancel")
+
+                        guard alert.runModal() == .alertFirstButtonReturn else { return }
+                    }
+
+                    try await model.select(next)
+                }
+            } catch {
+                model.locationError = error.localizedDescription
+            }
         }
     }
 

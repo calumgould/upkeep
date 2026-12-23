@@ -1,4 +1,5 @@
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct ProjectButton: View {
     let model: Dashboard
@@ -7,7 +8,7 @@ struct ProjectButton: View {
 
     var body: some View {
         Button {
-            guard model.draft == nil else { return }
+            guard model.draft == nil, !model.choosingLocation else { return }
 
             model.draft = project ?? Project()
 
@@ -21,7 +22,7 @@ struct ProjectButton: View {
             }
         }
         .keyboardShortcut(project == nil ? "n" : "e")
-        .disabled(model.preferences == nil || model.draft != nil)
+        .disabled(model.preferences == nil || model.draft != nil || model.choosingLocation || model.running)
     }
 }
 
@@ -53,14 +54,29 @@ struct ProjectEditor: View {
                 TextField("Project name", text: $project.name).textFieldStyle(.roundedBorder)
             }
 
+            HStack {
+                ProjectIcon(project: project)
+                Button(project.logo == nil ? "Choose Logo…" : "Replace Logo…", action: chooseLogo)
+
+                if project.logo != nil {
+                    Button("Remove Logo") {
+                        project.logo = nil
+                        error = nil
+                    }
+                }
+            }
+
+            Divider()
+            ProjectChecks(model: model, project: $project)
+
             VStack(alignment: .leading, spacing: 8) {
-                Picker("Report", selection: $project.reportID) {
+                Picker("Batch report", selection: $project.reportID) {
                     Text("None").tag(String?.none)
 
-                    ForEach(Maintenance.targets, id: \.self) { id in Text(id).tag(id) }
+                    ForEach(reportIDs, id: \.self) { id in Text(id).tag(id) }
                 }
 
-                Text("This link only changes what you see in Upkeep. It doesn’t change the files or the schedule.")
+                Text("Report links and presets don’t change the schedule or publishing permissions.")
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -78,20 +94,52 @@ struct ProjectEditor: View {
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button(adding ? "Add Project" : "Save") { commit { try model.save(project) } }
                     .keyboardShortcut(.defaultAction)
-                    .disabled((adding || project.reportID == nil) && project.path == nil)
+                    .disabled(
+                        project.reportID == nil && project.path == nil && project.otherReports.isEmpty
+                            && project.repository == nil
+                    )
             }
         }
         .padding(20)
-        .frame(width: 420)
+        .frame(width: 456)
         .navigationTitle(adding ? "Add Project" : "Edit Project")
         .alert("Remove this project from Upkeep?", isPresented: $confirmingRemoval) {
             Button("Cancel", role: .cancel) {}
             Button("Remove", role: .destructive) { commit { try model.remove(project) } }
         } message: {
-            Text("This only removes the dashboard entry. Your files, reports and schedule stay the same.")
+            Text("This removes the entry and its review notes. Your files, reports and schedule stay the same.")
         }
         .onChange(of: active, initial: true) {
             if active && adding && !prompted && project.path == nil { chooseFolder() }
+        }
+    }
+
+    private var reportIDs: [String] {
+        var ids = model.history.availableIDs
+
+        if let id = project.reportID { ids.insert(id) }
+
+        return ids.sorted()
+    }
+
+    private func chooseLogo() {
+        guard let window = NSApp.keyWindow, window.canBecomeMain else { return }
+
+        let panel = NSOpenPanel()
+        panel.allowedContentTypes = [.png, .jpeg, .svg]
+        panel.resolvesAliases = false
+        panel.canCreateDirectories = false
+        panel.prompt = "Choose Logo"
+        panel.message = "Choose a local PNG, JPEG or simple SVG. Upkeep saves a small copy in this profile."
+        panel.beginSheetModal(for: window) { response in
+            guard response == .OK, let file = panel.url else { return }
+
+            do {
+                project.logo = try Logo.load(file)
+                error = nil
+            } catch {
+                self.error = error.localizedDescription
+            }
         }
     }
 
@@ -100,10 +148,12 @@ struct ProjectEditor: View {
 
         prompted = true
         let panel = NSOpenPanel()
+        panel.resolvesAliases = false
         panel.canChooseDirectories = true
         panel.canChooseFiles = false
         panel.canCreateDirectories = false
         panel.prompt = "Choose Folder"
+        panel.message = "Upkeep can suggest a preset from package.json. It won’t run your local code."
         panel.beginSheetModal(for: window) { response in
             guard response == .OK, let folder = panel.url else { return }
 
@@ -117,6 +167,8 @@ struct ProjectEditor: View {
     }
 
     private func commit(_ action: () throws -> Void) {
+        guard model.draft?.id == project.id else { return }
+
         do {
             try action()
             dismiss()

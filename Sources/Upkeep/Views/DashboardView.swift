@@ -33,13 +33,27 @@ struct DashboardView: View {
                 .buttonStyle(.link)
             }
 
+            if let batch = model.history.batchAlert {
+                Button {
+                    path.append(.batch(batch.id))
+                } label: {
+                    Label("Batch dry run · \(batch.summary)", systemImage: "exclamationmark.triangle")
+                }
+                .buttonStyle(.link)
+            }
+
+            if model.history.unavailable {
+                Label("Upkeep can’t read the reports folder.", systemImage: "exclamationmark.triangle")
+            }
+
             if let batch = model.history.latest {
                 Button {
                     path.append(.batch(batch.id))
                 } label: {
                     VStack(alignment: .leading, spacing: 6) {
                         HStack {
-                            Text(batch.summary).font(.headline)
+                            Text(batch.title)
+                                .font(.headline).lineLimit(1).truncationMode(.middle)
                             Spacer()
                             Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
                         }
@@ -53,9 +67,7 @@ struct DashboardView: View {
                 }
                 .buttonStyle(HoverStyle())
                 .help("View all reports for this run")
-            } else if model.history.unavailable {
-                Label("Upkeep can’t read the reports folder.", systemImage: "exclamationmark.triangle")
-            } else if !model.projects.isEmpty {
+            } else if !model.projects.isEmpty && !model.history.unavailable {
                 Text(model.refreshing ? "Loading…" : "No reports yet").foregroundStyle(.secondary)
             }
         }
@@ -76,24 +88,28 @@ struct DashboardView: View {
                 ContentUnavailableView(
                     "No projects",
                     systemImage: "folder",
-                    description: Text("Add a local folder to open it in your editor and see any matching reports.")
+                    description: Text(
+                        "Add a project to this profile. Choose a reports folder in Settings if you have one."
+                    )
                 )
                 .frame(height: 156)
             } else {
-                ProjectList(projects: model.projects, batch: model.history.latest, path: $path)
+                ProjectList(projects: model.projects, history: model.history, path: $path)
             }
         }
 
-        ScheduleCard(model: model)
+        if model.integration != nil { ScheduleCard(model: model) }
 
         HStack(spacing: 10) {
-            Button {
-                path.append(.confirm)
-            } label: {
-                Label("Start dry run…", systemImage: "play.fill").frame(maxWidth: .infinity)
+            if model.integration != nil {
+                Button {
+                    path.append(.confirm)
+                } label: {
+                    Label("Batch dry run…", systemImage: "play.fill").frame(maxWidth: .infinity)
+                }
+                .disabled(!model.canRun)
+                .help(model.dryRunUnavailable ?? "Check the runner’s projects without publishing")
             }
-            .disabled(!model.canRun)
-            .help(model.dryRunUnavailable ?? "Check the runner’s projects without publishing")
 
             Button {
                 path.append(.history)
@@ -101,6 +117,8 @@ struct DashboardView: View {
                 Label("Run history", systemImage: "clock.arrow.circlepath")
             }
             .keyboardShortcut("y")
+
+            if model.integration == nil { Spacer() }
 
             IconButton(title: "Quit Upkeep", symbol: "power") { NSApp.terminate(nil) }
                 .keyboardShortcut("q")

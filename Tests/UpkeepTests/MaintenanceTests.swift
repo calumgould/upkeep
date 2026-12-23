@@ -21,13 +21,14 @@ import Testing
 }
 
 @Test func requiresExactRunnerXML() {
+    let label = "org.example.maintenance"
     let node = Maintenance.node.path.replacing("&", with: "&amp;").replacing("<", with: "&lt;")
     let runner = Maintenance.runner.path.replacing("&", with: "&amp;").replacing("<", with: "&lt;")
     let xml = """
         <?xml version="1.0" encoding="UTF-8"?>
         <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
         <plist version="1.0"><dict>
-          <key>Label</key><string>com.calumgould.personal-app-maintenance</string>
+          <key>Label</key><string>org.example.maintenance</string>
           <key>ProgramArguments</key><array><string>\(node)</string><string>\(runner)</string>\
         <string>--scheduled</string></array>
           <key>RunAtLoad</key><true/>
@@ -50,17 +51,18 @@ import Testing
         </dict></plist>\n
         """
 
-    #expect(Maintenance.matchesSchedule(Data(xml.utf8)))
-    #expect(!Maintenance.matchesSchedule(Data(xml.dropLast().utf8)))
-    #expect(!Maintenance.matchesSchedule(Data(xml.replacing("--scheduled", with: "--dry").utf8)))
+    #expect(Maintenance.matchesSchedule(Data(xml.utf8), label: label))
+    #expect(!Maintenance.matchesSchedule(Data(xml.dropLast().utf8), label: label))
+    #expect(!Maintenance.matchesSchedule(Data(xml.replacing("--scheduled", with: "--dry").utf8), label: label))
 }
 
 @Test func rejectsUnexpectedLoadedCommand() {
     let node = Maintenance.node.path
     let runner = Maintenance.runner.path
 
+    let agent = URL(filePath: "/tmp/org.example.maintenance.plist")
     let printout = """
-        path = \(Maintenance.agent.path)
+        path = \(agent.path)
         state = not running
         program = \(node)
         arguments = {
@@ -70,10 +72,10 @@ import Testing
         }
         """
 
-    #expect(Maintenance.loadedState(printout) == .loaded)
-    #expect(Maintenance.loadedState(printout.replacing("not running", with: "running")) == .active)
-    #expect(Maintenance.loadedState(printout.replacing(runner, with: "/tmp/runner.mts")) == .changed)
-    #expect(Maintenance.loadedState("") == .changed)
+    #expect(Maintenance.loadedState(printout, agent: agent) == .loaded)
+    #expect(Maintenance.loadedState(printout.replacing("not running", with: "running"), agent: agent) == .active)
+    #expect(Maintenance.loadedState(printout.replacing(runner, with: "/tmp/runner.mts"), agent: agent) == .changed)
+    #expect(Maintenance.loadedState("", agent: agent) == .changed)
     #expect(Maintenance.dryArguments == [runner, "--dry"])
 }
 
@@ -95,17 +97,24 @@ import Testing
 
 @Test func snapshotDigestRejectsEditsAndLinks() throws {
     let manager = FileManager.default
-    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
-    try manager.createDirectory(at: root, withIntermediateDirectories: false)
+    let root = try temporaryFolder()
     defer { try? manager.removeItem(at: root) }
 
     for name in [
         "runner", "core", "schedule", "maintain", "dependencies", "expo", "docker", "review", "codex", "github",
+        "policy",
     ] {
         try Data(name.utf8).write(to: root.appending(path: name + ".mts"))
     }
 
-    let expected = "5f5026436732054847ec688bbb0eb50c2aa86948f3a970f5dd32358818cfdaa4"
+    let policy = root.appending(path: "policy.json")
+    let expected = "c7c2fdb215f1ddcabe00ed057f57a178c1b64d617526f2511080f06517e4d777"
+    #expect(Maintenance.snapshotID(in: root) == nil)
+
+    try Data("changed".utf8).write(to: policy)
+    #expect(Maintenance.snapshotID(in: root) != expected)
+
+    try Data("policy.json".utf8).write(to: policy)
     #expect(Maintenance.snapshotID(in: root) == expected)
 
     let script = root.appending(path: "github.mts")

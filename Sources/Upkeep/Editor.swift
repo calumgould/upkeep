@@ -8,7 +8,7 @@ struct Editor: Codable, Equatable {
     var name: String { URL(filePath: path, directoryHint: .isDirectory).deletingPathExtension().lastPathComponent }
 
     static func application(at url: URL) -> Self? {
-        guard url.isFileURL, url.pathExtension.lowercased() == "app",
+        guard url.isFileURL, url.pathExtension.lowercased() == "app", (try? LocalFile.directory(url)) != nil,
             let values = try? url.resourceValues(forKeys: [.isApplicationKey, .volumeIsLocalKey]),
             values.isApplication == true, values.volumeIsLocal == true,
             let bundle = Bundle(url: url), let id = bundle.bundleIdentifier,
@@ -30,9 +30,7 @@ struct Editor: Codable, Equatable {
         for candidate in candidates {
             let file = folder.appending(path: candidate, directoryHint: .notDirectory)
 
-            if file.resolvingSymlinksInPath().path == file.path,
-                (try? file.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
-            {
+            if LocalFile.isRegular(file) {
                 return file
             }
         }
@@ -75,7 +73,7 @@ struct Editor: Codable, Equatable {
 
 extension Dashboard {
     func openInEditor(_ project: Project) async {
-        guard !choosingEditor, projects.contains(project) else { return }
+        guard !choosingEditor, !choosingLocation, projects.contains(project) else { return }
 
         choosingEditor = true
         editorError = nil
@@ -103,7 +101,7 @@ extension Dashboard {
     }
 
     func chooseEditor() async {
-        guard !choosingEditor else { return }
+        guard !choosingEditor, !choosingLocation else { return }
 
         choosingEditor = true
         editorError = nil
@@ -120,7 +118,7 @@ extension Dashboard {
         panel.canCreateDirectories = false
         panel.directoryURL = .applicationDirectory
         panel.prompt = "Choose Editor"
-        panel.message = "Choose an editor for your projects. Upkeep remembers your choice on this Mac."
+        panel.message = "Choose an editor for the projects in this profile."
         NSApp.activate()
 
         guard await panel.begin() == .OK, let url = panel.url else { return nil }

@@ -38,7 +38,15 @@ struct Batch: Identifiable {
     let live: Bool
     let rows: [ResultRow]
 
-    var mode: String { live ? "Live" : "Dry run" }
+    var single: Bool { id.hasPrefix("project-") }
+    var mode: String { live ? "Live" : single ? "Project" : "Dry run" }
+    var title: String { single ? "\(rows.first?.id ?? "Project") · \(summary)" : summary }
+
+    func row(for project: Project) -> ResultRow? {
+        let key = single ? project.repository : project.reportID
+        return rows.first { $0.id == key }
+    }
+
     var hasProblem: Bool { rows.contains { $0.status.isProblem } }
     var isRunning: Bool { rows.contains { $0.status == .running || $0.status == .deploying } }
     var needsAttention: Bool {
@@ -47,7 +55,7 @@ struct Batch: Identifiable {
     }
 
     var incomplete: Bool {
-        rows.contains { $0.status == .missing && Maintenance.targets.contains($0.id) }
+        rows.isEmpty || rows.contains { $0.status == .missing }
     }
 
     var summary: String {

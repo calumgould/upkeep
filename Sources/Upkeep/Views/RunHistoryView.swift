@@ -2,6 +2,7 @@ import SwiftUI
 
 struct RunHistoryView: View {
     let history: History
+    let directory: URL?
     let select: (Batch) -> Void
 
     var body: some View {
@@ -20,7 +21,9 @@ struct RunHistoryView: View {
                         HStack(spacing: 12) {
                             VStack(alignment: .leading, spacing: 5) {
                                 RunLabel(batch: batch)
-                                Text(batch.summary).font(.callout).foregroundStyle(.secondary)
+                                Text(batch.title)
+                                    .font(.callout).foregroundStyle(.secondary)
+                                    .lineLimit(1).truncationMode(.middle)
                             }
 
                             Image(systemName: "chevron.right").foregroundStyle(.tertiary)
@@ -32,9 +35,25 @@ struct RunHistoryView: View {
             }
             .frame(height: min(390, CGFloat(history.runs.count * 66 + 10)))
 
-            Button("Show reports in Finder") {
-                NSWorkspace.shared.activateFileViewerSelecting([Maintenance.reports])
+            HStack {
+                if let directory, history.runs.contains(where: { !$0.single }) {
+                    reveal(directory, title: "Batch reports")
+                }
+
+                if let run = history.runs.first(where: \.single), let file = run.rows.first?.file {
+                    reveal(file.deletingLastPathComponent().deletingLastPathComponent(), title: "Project reports")
+                }
             }
+        }
+    }
+
+    private func reveal(_ directory: URL, title: String) -> some View {
+        Button {
+            if Project.directory(at: directory.path) != nil {
+                NSWorkspace.shared.activateFileViewerSelecting([directory])
+            }
+        } label: {
+            Label(title, systemImage: "folder")
         }
     }
 }

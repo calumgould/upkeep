@@ -13,6 +13,7 @@ struct UpkeepApp: App {
     var body: some Scene {
         MenuBarExtra {
             Panel(model: model)
+                .id(model.generation)
                 .task { await model.refresh() }
         } label: {
             Image(nsImage: model.mark.image)

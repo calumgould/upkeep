@@ -31,17 +31,7 @@ enum DryRunResult {
 
 @Observable @MainActor
 final class Dashboard {
-    // Only a successful refresh can distinguish an empty first project list from a missing one.
-    private var discoveredProjects: [Project]?
-    var history = History() {
-        didSet {
-            guard preferences?.projects == nil, !history.unavailable else { return }
-
-            let previous = discoveredProjects ?? []
-            discoveredProjects = previous + history.availableProjects.filter { !previous.contains($0) }
-        }
-    }
-
+    var history = History()
     var schedule = Schedule.checking
     var nextRun = Schedule.next(after: .now)
     private(set) var running = false
@@ -50,35 +40,76 @@ final class Dashboard {
     var editorError: String?
     var choosingEditor = false
 
-    private let preferencesFile: URL
-    private(set) var preferences: Preferences?
+    @ObservationIgnored private var store: ProfileStore
+    private(set) var profile: Profile?
+    private(set) var integration: Maintenance?
+    private(set) var scheduledInfo: RunnerInfo?
+    private(set) var generation = UUID()
+    var choosingLocation = false
+    var locationError: String?
+    var preferences: Preferences? { profile?.preferences }
+    var projects: [Project] { preferences?.projects ?? [] }
+    var canSwitch: Bool { draft == nil && !running && !choosingEditor }
 
-    init(preferencesFile: URL = Preferences.file) {
-        self.preferencesFile = preferencesFile
-        preferences = try? Preferences.read(from: preferencesFile)
+    init(root: URL = URL.applicationSupportDirectory.appending(path: "Upkeep")) {
+        store = ProfileStore(root: root)
+        profile = try? store.restore()
     }
 
-    private var projectList: [Project]? { preferences?.projects ?? discoveredProjects }
-    var projects: [Project] { projectList ?? [] }
+    func select(_ next: Profile) async throws {
+        guard canSwitch else { throw ProjectError.busy }
 
-    private func editableProjects() throws -> [Project] {
-        guard preferences != nil else { throw ProjectError.invalid }
+        try store.remember(next)
+        profile = next
+        clearReports()
+        await refresh()
+    }
 
-        guard let projectList else { throw ProjectError.discovery }
+    func changeReports(to directory: URL?) async throws {
+        guard canSwitch else { throw ProjectError.busy }
 
-        return projectList
+        if let directory {
+            guard directory.isFileURL, Project.directory(at: directory.path) != nil else {
+                throw ProjectError.folder
+            }
+        }
+
+        let local = profile?.folder.appending(path: "reports").path
+        let path = directory?.path == local ? nil : directory?.path
+
+        guard path != preferences?.reportsPath else { return }
+
+        try update { $0.changeReports(to: path) }
+        clearReports()
+        await refresh()
+    }
+
+    private func clearReports() {
+        refreshTask?.cancel()
+        refreshTask = nil
+        generation = UUID()
+        history = History()
+        schedule = .checking
+        integration = nil
+        scheduledInfo = nil
+        notice = nil
+        editorError = nil
+        locationError = nil
     }
 
     func save(_ project: Project) throws {
-        var list = try editableProjects()
+        var list = projects
         var updated = project
         updated.name = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
+        updated.repository = project.repository?.trimmingCharacters(in: .whitespacesAndNewlines)
+
+        if updated.repository == "" { updated.repository = nil }
+
+        if updated.notes?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == true { updated.notes = nil }
+
+        if let repo = updated.repository, let target = target(for: repo) { updated.repository = target.id }
 
         if let index = list.firstIndex(where: { $0.id == updated.id }) {
-            list[index] = updated
-        } else if let index = list.firstIndex(where: { $0.path == nil && $0.reportID == updated.reportID }) {
-            updated.id = list[index].id
-            updated.icon = list[index].icon
             list[index] = updated
         } else {
             list.append(updated)
@@ -87,8 +118,26 @@ final class Dashboard {
         try update { $0.projects = list }
     }
 
+    func target(for repository: String) -> RunnerInfo.Target? {
+        scheduledInfo?.targets.first { $0.id.lowercased() == repository.lowercased() }
+    }
+
+    func savePrompts(_ prompts: ReviewPrompts) throws {
+        var changes = prompts
+
+        for preset in [Preset.react, .expo] {
+            guard let text = changes[preset] else { continue }
+
+            if text == preset.prompt || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                changes[preset] = nil
+            }
+        }
+
+        try update { $0.prompts = changes == ReviewPrompts() ? nil : changes }
+    }
+
     func remove(_ project: Project) throws {
-        let remaining = try editableProjects().filter { $0.id != project.id }
+        let remaining = projects.filter { $0.id != project.id }
         try update { $0.projects = remaining }
     }
 
@@ -98,11 +147,34 @@ final class Dashboard {
     }
 
     private func update(_ change: (inout Preferences) -> Void) throws {
-        guard var next = preferences else { throw ProjectError.invalid }
+        guard let profile else { throw ProjectError.invalid }
 
-        change(&next)
-        try next.write(to: preferencesFile)
-        preferences = next
+        var settings = profile.preferences
+        settings.history[settings.reportsPath ?? "reports"] = settings.reportIDs
+        change(&settings)
+        let next = try profile.saving(settings)
+
+        if ProfileSelection(profile) != ProfileSelection(next) {
+            do {
+                try store.remember(next)
+            } catch {
+                self.profile = try? next.saving(profile.preferences)
+
+                if self.profile == nil { clearReports() }
+
+                throw error
+            }
+        }
+
+        self.profile = next
+
+        if settings.reportsPath == profile.preferences.reportsPath,
+            settings.reportIDs != profile.preferences.reportIDs
+        {
+            refreshTask?.cancel()
+            refreshTask = nil
+            Task { await refresh() }
+        }
     }
 
     @ObservationIgnored private var monitor: Task<Void, Never>?
@@ -118,13 +190,17 @@ final class Dashboard {
     }
 
     private var reportedRunning: Bool {
-        history.latest?.isRunning == true || history.liveAlert?.isRunning == true
+        history.latestBatch?.isRunning == true || history.liveAlert?.isRunning == true
     }
 
     var dryRunUnavailable: String? {
         if running { return "A dry run is in progress." }
 
-        if schedule == .checking { return "Upkeep is checking the schedule." }
+        if integration == nil { return "This profile has no verified runner. You can still use local features." }
+
+        if draft != nil || choosingLocation || choosingEditor { return "Finish the current edit first." }
+
+        if schedule == .checking || refreshing { return "Upkeep is checking the schedule." }
 
         if history.unavailable { return "Upkeep can’t read the reports folder." }
 
@@ -149,6 +225,8 @@ final class Dashboard {
 
         if let live = history.liveAlert { return "Live run · \(live.summary)" }
 
+        if let batch = history.batchAlert { return "Batch · \(batch.summary)" }
+
         return history.latest?.summary ?? "No reports yet"
     }
 
@@ -157,14 +235,14 @@ final class Dashboard {
 
         if preferences == nil || notice != nil || schedule.message != nil || history.unavailable
             || history.latest?.hasProblem == true
-            || history.liveAlert != nil
+            || history.liveAlert != nil || history.batchAlert?.hasProblem == true
         {
             return .issue
         }
 
         guard let latest = history.latest else { return .idle }
 
-        return latest.needsAttention ? .review : .clear
+        return latest.needsAttention || history.batchAlert != nil ? .review : .clear
     }
 
     func startMonitoring() {
@@ -194,10 +272,19 @@ final class Dashboard {
             return
         }
 
-        let task = Task(priority: .utility) {
-            let state = await Maintenance.schedule()
-            let reports = await History.load(schedule: state)
+        guard let profile else { return }
 
+        let task = Task(priority: .utility) {
+            let runner =
+                profile.preferences.reportsPath == nil
+                ? nil : Maintenance.verified(in: profile.folder, reports: profile.reports)
+            let state = await runner?.schedule() ?? .checking
+            let reports = await History.load(profile, runner: runner?.info, schedule: state)
+
+            guard !Task.isCancelled else { return }
+
+            integration = runner
+            scheduledInfo = runner?.info ?? Maintenance.scheduledInfo(in: profile.folder)
             history = reports
             schedule = state
             nextRun = Schedule.next(after: .now)
@@ -207,15 +294,44 @@ final class Dashboard {
         await task.value
     }
 
+    func request(for project: Project) -> ProjectRequest? {
+        guard let preferences else { return nil }
+
+        return ProjectRequest(project, preferences: preferences)
+    }
+
+    func confirmProject(_ project: Project) {
+        guard canRun, let integration, let profile, let request = request(for: project) else { return }
+
+        running = true
+        notice = nil
+
+        Task {
+            defer { running = false }
+
+            do {
+                let id = try await integration.runProject(request, in: profile)
+                await refreshTask?.value
+                await refresh()
+
+                if !history.runs.contains(where: { $0.id == id && $0.rows.first?.report != nil }) {
+                    notice = "Upkeep couldn’t read the new project report."
+                }
+            } catch {
+                notice = (error as? ProjectCheckError ?? .response).rawValue
+            }
+        }
+    }
+
     func confirmDryRun() {
-        guard canRun else { return }
+        guard canRun, let integration, let profile else { return }
 
         let previous = Set(history.runs.map(\.id))
         running = true
         notice = nil
 
         Task {
-            let result = await Maintenance.runDryCheck()
+            let result = await integration.runDryCheck(in: profile)
 
             // A refresh that started before the runner finished may still show it as running.
             await refreshTask?.value

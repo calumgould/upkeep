@@ -32,7 +32,7 @@ struct StatusChip: View {
         case .running, .deploying: "arrow.triangle.2.circlepath"
         case .waiting, .deferred: "clock.fill"
         case .missing: "minus.circle"
-        case .current, .pushed, .ready: "checkmark.circle.fill"
+        case .current, .pushed, .ready, .checked: "checkmark.circle.fill"
         }
     }
 

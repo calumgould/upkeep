@@ -2,7 +2,11 @@ import Foundation
 
 enum ReportText {
     static func checkName(_ name: String) -> String {
-        switch name {
+        if let match = name.wholeMatch(of: /live Expo SDK ([0-9]+) compatibility/) {
+            return "Expo SDK \(match.1) (live)"
+        }
+
+        return switch name {
         case "immutable install": "Install locked versions"
         case "refresh": "Indirect updates"
         case "resolver": "Dependency resolution"
@@ -15,7 +19,6 @@ enum ReportText {
         case "test coverage": "Test coverage"
         case "db:check": "Database check"
         case "offline Expo compatibility": "Expo (offline)"
-        case "live Expo SDK 57 compatibility": "Expo SDK 57 (live)"
         case "build": "Build"
         default: name
         }
@@ -48,6 +51,20 @@ enum ReportText {
         }
     }
 
+    static func knownReason(_ reason: String) -> Bool {
+        if let match = reason.wholeMatch(of: /(Baseline|Update) failed: (.+)\./) {
+            return match.2.components(separatedBy: ", ").allSatisfy { checkName($0) != $0 }
+        }
+
+        if reason.hasPrefix("Check the security refresh for these transitive packages: ") {
+            return reason.wholeMatch(
+                of: /Check the security refresh for these transitive packages: [A-Za-z0-9@.,_\-\/ ]+\./
+            ) != nil
+        }
+
+        return reviewReason(reason) != reason
+    }
+
     static func reviewReason(_ reason: String) -> String {
         switch reason {
         case "Update failed: test.":
@@ -68,6 +85,10 @@ enum ReportText {
             return "Check the affected development tools outside the automated tests."
         case "Check breaking changes outside the tested lint and formatting tools.":
             return "Check for breaking changes outside the tested lint and formatting tools."
+        case "Check the baseline tests and unresolved security findings.":
+            return "Review the baseline tests and unresolved security findings."
+        case "Check the affected authentication, deployment, storage or native dependencies.":
+            return "Review changes to authentication, deployment, storage or native dependencies."
         case "Independent review flagged coverage.":
             return "The independent review raised a concern about test coverage."
         case "Independent review flagged compatibility.":
@@ -79,6 +100,13 @@ enum ReportText {
         case "Independent review flagged uncertain.":
             return "The independent review was inconclusive."
         default: break
+        }
+
+        if let match = reason.wholeMatch(
+            of: /Additional checks flagged (coverage|compatibility|security|validation|uncertain)\./
+        ) {
+            return match.1 == "uncertain"
+                ? "The additional review was inconclusive." : "The additional review flagged \(match.1)."
         }
 
         if let match = reason.wholeMatch(of: /(Baseline|Update) failed: (.+)\./) {

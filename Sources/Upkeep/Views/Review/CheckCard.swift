@@ -4,6 +4,7 @@ struct CheckCard: View {
     let title: String
     let snapshot: Report.Snapshot?
     let names: [String]
+    let single: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -11,11 +12,10 @@ struct CheckCard: View {
 
             if let snapshot {
                 let checks = snapshot.checks
-                Text(checks.testSummary)
+                let invalid = checks.hasInvalidTestCounts && (!single || checks.tests != nil)
+                Text(checks.testSummary(single: single))
                     .font(.headline)
-                    .foregroundStyle(
-                        checks.failed.contains("test") || checks.hasInvalidTestCounts ? Color.red : .primary
-                    )
+                    .foregroundStyle(checks.failed.contains("test") || invalid ? Color.red : .primary)
 
                 ForEach(names, id: \.self) { name in
                     let failed = checks.failed.contains(name)

@@ -14,6 +14,7 @@ enum Status: String {
     case current = "Current"
     case deferred = "Deferred"
     case ready = "Ready"
+    case checked = "Checked"
     case pushed = "Pushed"
     case pullRequest = "PR created"
     case deploying = "Checking"
@@ -27,8 +28,8 @@ enum Status: String {
     }
 }
 
-struct Report: Decodable {
-    struct Update: Decodable {
+struct Report: Codable {
+    struct Update: Codable {
         let name: String
         let current: String
         let latest: String
@@ -37,23 +38,23 @@ struct Report: Decodable {
         let reason: String?
     }
 
-    struct Finding: Decodable {
+    struct Finding: Codable {
         let name: String
         let severity: String
         let id: Int
         let versions: [String]
     }
 
-    struct Review: Decodable {
+    struct Review: Codable {
         let verdict: String?
         let reason: String?
 
         var approved: Bool { verdict == "approve" && reason == "clear" }
     }
 
-    struct Snapshot: Decodable {
-        struct Checks: Decodable {
-            struct Tests: Decodable {
+    struct Snapshot: Codable {
+        struct Checks: Codable {
+            struct Tests: Codable {
                 let passed: Int
                 let total: Int
                 let skipped: Int?
@@ -103,8 +104,10 @@ struct Report: Decodable {
                 return before.suite == suite
             }
 
-            var testSummary: String {
+            func testSummary(single: Bool) -> String {
                 if failed.contains("test") { return "Tests failed" }
+
+                if single && tests == nil && passed.contains("test") { return "Test script passed" }
 
                 if hasInvalidTestCounts { return "Check test counts" }
 
@@ -121,8 +124,9 @@ struct Report: Decodable {
     let repo: String
     let live: Bool
     let quarter: String?
+    let preset: Preset?
     let outcome: String
-    let failure: String?
+    var failure: String?
     let reasons: [String]?
     let review: Review?
     let deployment: String?
@@ -146,15 +150,30 @@ struct Report: Decodable {
         [baseline, updated].compactMap { $0?.checks }.contains { $0.passed.count + $0.failed.count > 64 }
     }
 
-    private var deploymentConfirmed: Bool {
-        switch repo {
-        case "canasta-stats": deployment == "Production workflow succeeded"
-        case "calumgould.com": deployment == "All Vercel checks succeeded"
-        default: deployment == "No release expected"
-        }
+    private enum CodingKeys: String, CodingKey {
+        case repo, live, quarter, outcome, failure, reasons, review, deployment, changes, refresh, deferred
+        case dependenciesChecked, baseline, updated, unresolved, url, sha, preset
     }
 
+    // Reports must not supply their own approval rules or GitHub owner.
+    private var runner: RunnerInfo?
+    var target: RunnerInfo.Target? { runner?.targets.first { $0.id == repo } }
+
+    static func decode(_ data: Data, runner: RunnerInfo?) throws -> Self {
+        var report = try JSONDecoder().decode(Self.self, from: data)
+        report.runner = runner
+        return report
+    }
+
+    var projectStatus: Status?
+    var single: Bool { projectStatus != nil }
+    var hasPublicationFields: Bool { live || quarter != nil || url != nil || sha != nil || deployment != nil }
+
     var status: Status {
+        if let projectStatus { return projectStatus }
+
+        if let preset, let target, preset != target.preset { return .invalid }
+
         switch outcome {
         case "pushed; check deployment": return live ? .deployment : .invalid
         case "waiting for prerequisites": return live ? .waiting : .invalid
@@ -207,15 +226,14 @@ struct Report: Decodable {
             return result
         }
 
-        let minimumFiles = ["canasta-stats": 28, "calumgould.com": 0, "chessy": 45, "invoice-app": 8]
-
-        guard let minimum = minimumFiles[repo], review?.approved == true, reasons.isEmpty,
+        guard let target, review?.approved == true, reasons.isEmpty,
             refresh?.isEmpty == true, updated.warningCount == 0,
             unresolved?.allSatisfy({ ["low", "moderate"].contains($0.severity) }) == true,
-            updated.checks.matchesSuite(in: baseline.checks, minimumFiles: minimum), !live || commitURL != nil
+            updated.checks.matchesSuite(in: baseline.checks, minimumFiles: target.minimumFiles),
+            !live || commitURL != nil
         else { return .invalid }
 
-        return live && !deploymentConfirmed ? .deployment : result
+        return live && deployment != (target.deployment ?? "No release expected") ? .deployment : result
     }
 
     private var testSummary: String? {
@@ -228,6 +246,10 @@ struct Report: Decodable {
         }
 
         if let snapshot = updated ?? baseline {
+            if single && snapshot.checks.tests == nil && snapshot.checks.passed.contains("test") {
+                return "Test script passed"
+            }
+
             if snapshot.checks.hasInvalidTestCounts { return "Check test counts" }
 
             if let tests = snapshot.checks.tests {
@@ -261,9 +283,11 @@ struct Report: Decodable {
     }
 
     var pullRequestURL: URL? {
-        let prefix = "https://github.com/calumgould/\(repo)/pull/"
+        guard live, target != nil, let runner else { return nil }
 
-        guard live, Maintenance.targets.contains(repo), outcome == "opened PR", let url, url.hasPrefix(prefix),
+        let prefix = "https://github.com/\(runner.owner)/\(repo)/pull/"
+
+        guard outcome == "opened PR", let url, url.hasPrefix(prefix),
             let number = Int(url.dropFirst(prefix.count)), number > 0, url == "\(prefix)\(number)"
         else {
             return nil
@@ -273,11 +297,11 @@ struct Report: Decodable {
     }
 
     var commitURL: URL? {
-        guard live, Maintenance.targets.contains(repo),
+        guard live, target != nil, let runner,
             ["pushed", "pushed; check deployment", "opened PR"].contains(outcome),
             let sha, sha.wholeMatch(of: /[a-f0-9]{40}/) != nil
         else { return nil }
 
-        return URL(string: "https://github.com/calumgould/\(repo)/commit/\(sha)")
+        return URL(string: "https://github.com/\(runner.owner)/\(repo)/commit/\(sha)")
     }
 }

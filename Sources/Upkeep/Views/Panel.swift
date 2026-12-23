@@ -5,6 +5,8 @@ enum Page: Hashable {
     case batch(String)
     case project(Project, String?)
     case settings
+    case prompts
+    case check(Project)
     case confirm
 
     var title: String {
@@ -13,7 +15,9 @@ enum Page: Hashable {
         case .batch: "Run details"
         case .project(let project, _): project.name
         case .settings: "Settings"
-        case .confirm: "Start a dry run?"
+        case .prompts: "Review prompts"
+        case .check: "Check this project?"
+        case .confirm: "Check scheduled projects?"
         }
     }
 }
@@ -61,7 +65,9 @@ struct Panel: View {
             switch path.last {
             case nil: DashboardView(model: model, path: $path)
             case .history:
-                RunHistoryView(history: model.history) { path.append(.batch($0.id)) }
+                RunHistoryView(history: model.history, directory: model.profile?.reports) {
+                    path.append(.batch($0.id))
+                }
             case .batch(let id):
                 if let batch = run(id) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -69,17 +75,28 @@ struct Panel: View {
                         Text(batch.summary).font(.callout).foregroundStyle(.secondary)
                     }
 
-                    let projects = batch.rows.map { Project.reportOnly($0.id) }
-                    ProjectList(projects: projects, batch: batch, historical: true, path: $path)
+                    let projects = batch.rows.map { row in
+                        batch.single
+                            ? Project(id: row.id, name: row.id, repository: row.id) : Project.reportOnly(row.id)
+                    }
+                    ProjectList(projects: projects, history: History(runs: [batch]), historical: true, path: $path)
                 } else {
                     Text("This run is no longer available.")
                 }
             case .project(let project, let id):
-                let batch = id == nil ? model.history.latest : run(id)
-                let linked = model.projects.first { $0.reportID == project.reportID }
+                let batch = id == nil ? model.history.latest(for: project) : run(id)
+                let linked = model.projects.first {
+                    batch?.single == true ? $0.repository == project.repository : $0.reportID == project.reportID
+                }
                 let selected = id == nil ? project : linked ?? project
-                ProjectReview(model: model, project: selected, batch: project.reportID == nil ? nil : batch)
-            case .settings: SettingsView(model: model)
+                ProjectReview(model: model, project: selected, batch: batch) { path.append(.check(selected)) }
+            case .settings: SettingsView(model: model) { path.append(.prompts) }
+            case .prompts:
+                PromptEditor(model: model, prompts: model.preferences?.prompts ?? ReviewPrompts()) {
+                    path.removeLast()
+                }
+            case .check(let project):
+                DryRunConfirmation(model: model, project: project) { path = [] }
             case .confirm: DryRunConfirmation(model: model) { path = [] }
             }
         }
@@ -87,7 +104,11 @@ struct Panel: View {
         .frame(width: 396)
         .background(.regularMaterial)
         .onChange(of: model.projects, initial: true) {
-            if case .project(let project, nil) = path.last, !model.projects.contains(project) { path = [] }
+            switch path.last {
+            case .project(let project, nil), .check(let project):
+                if !model.projects.contains(project) { path = [] }
+            default: break
+            }
         }
         .onChange(of: path) { model.editorError = nil }
         .onExitCommand {

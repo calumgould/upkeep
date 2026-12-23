@@ -1,28 +1,75 @@
 import CryptoKit
 import Foundation
 
-enum Maintenance {
-    // The runner owns this list. Display configuration cannot extend its permissions.
-    static let targets = ["canasta-stats", "calumgould.com", "chessy", "invoice-app"]
+struct RunnerInfo: Decodable {
+    struct Target: Decodable {
+        let id: String
+        let minimumFiles: Int
+        let preset: Preset
+        var deployment: String?
+    }
+
+    let owner: String
+    let label: String
+    let targets: [Target]
+    var agent: URL { Maintenance.home.appending(path: "Library/LaunchAgents/\(label).plist") }
+}
+
+struct Maintenance {
+    let info: RunnerInfo
+    private let folder: URL
+
+    private init(info: RunnerInfo, folder: URL) {
+        self.info = info
+        self.folder = folder
+    }
+
+    static func scheduledInfo(in folder: URL) -> RunnerInfo? {
+        guard folder.path == personal.path, let data = safeData(folder.appending(path: "integration.json")) else {
+            return nil
+        }
+
+        return approvedInfo(data)
+    }
+
+    static func verified(in folder: URL, reports directory: URL) -> Self? {
+        guard directory.path == reports.path, let info = scheduledInfo(in: folder),
+            Project.directory(at: directory.path) != nil
+        else { return nil }
+
+        return Maintenance(info: info, folder: folder)
+    }
+
+    static func approvedInfo(_ data: Data) -> RunnerInfo? {
+        guard digest(data) == "4ae6a6cb6ad232c7d2232864f4fd8e86f0110e431e1da2fad4340f4c95c20594" else {
+            return nil
+        }
+
+        return try? JSONDecoder().decode(RunnerInfo.self, from: data)
+    }
+
     static let home = FileManager.default.homeDirectoryForCurrentUser
+    static let personal = home.appending(path: "Library/Application Support/Upkeep/Personal")
     static let root = home.appending(path: "Library/Application Support/Personal App Maintenance")
     static let reports = root.appending(path: "reports")
     static let node = home.appending(path: ".nvm/versions/node/v24.21.0/bin/node")
-    static let label = "com.calumgould.personal-app-maintenance"
-    static let agent = home.appending(path: "Library/LaunchAgents/\(label).plist")
-    static let snapshot = "67ce1b599fa4183a22379294b36b464d221bddfd1e7762886c1756b35ca8a5a8"
+    static let snapshot = "0628654bbb5ec256c4eb33928c643d69d7f68c2a4afe6211198e01107d10f88f"
     static let runner = root.appending(path: "snapshots/\(snapshot)/runner.mts")
     static let dryArguments = [runner.path, "--dry"]
 
-    @concurrent static func schedule() async -> Schedule {
+    @concurrent func schedule() async -> Schedule {
+        await Self.schedule(for: info)
+    }
+
+    private static func schedule(for info: RunnerInfo) async -> Schedule {
         struct Activation: Decodable {
             let snapshot: String
             let activated: Int64
         }
 
-        guard FileManager.default.fileExists(atPath: agent.path) else { return .missing }
+        guard FileManager.default.fileExists(atPath: info.agent.path) else { return .missing }
 
-        guard let plist = safeData(agent), matchesSchedule(plist),
+        guard let plist = safeData(info.agent), matchesSchedule(plist, label: info.label),
             let state = safeData(root.appending(path: "enabled.json")),
             let activation = try? JSONDecoder().decode(Activation.self, from: state),
             activation.snapshot == snapshot, activation.activated > 0,
@@ -32,7 +79,7 @@ enum Maintenance {
             snapshotID(in: runner.deletingLastPathComponent()) == snapshot
         else { return .changed }
 
-        let process = process(URL(filePath: "/bin/launchctl"), ["print", "gui/\(getuid())/\(label)"])
+        let process = process(URL(filePath: "/bin/launchctl"), ["print", "gui/\(getuid())/\(info.label)"])
         let pipe = Pipe()
         process.standardOutput = pipe
 
@@ -41,14 +88,14 @@ enum Maintenance {
         do {
             guard try await run(process, timeout: 5) == 0 else { return .unloaded }
 
-            return loadedState(await output)
+            return loadedState(String(decoding: await output, as: UTF8.self), agent: info.agent)
         } catch {
             try? pipe.fileHandleForWriting.close()
             return .unloaded
         }
     }
 
-    static func matchesSchedule(_ data: Data) -> Bool {
+    static func matchesSchedule(_ data: Data, label: String) -> Bool {
         // The scheduled runner compares the complete XML, including whitespace.
         let intervals = [1, 4, 7, 10].map { month in
             """
@@ -76,7 +123,7 @@ enum Maintenance {
         return data.elementsEqual(expected.utf8)
     }
 
-    static func loadedState(_ output: String) -> Schedule {
+    static func loadedState(_ output: String, agent: URL) -> Schedule {
         let lines = output.split(separator: "\n").map { $0.trimmingCharacters(in: .whitespaces) }
 
         guard lines.contains("path = \(agent.path)"), lines.contains("program = \(node.path)"),
@@ -92,7 +139,7 @@ enum Maintenance {
     static func snapshotID(in directory: URL) -> String? {
         let names = [
             "runner", "core", "schedule", "maintain", "dependencies",
-            "expo", "docker", "review", "codex", "github",
+            "expo", "docker", "review", "codex", "github", "policy",
         ]
         var entries: [[String]] = []
 
@@ -102,21 +149,17 @@ enum Maintenance {
             entries.append([name, digest(bytes)])
         }
 
+        guard let policy = safeData(directory.appending(path: "policy.json"), limit: 65_536) else { return nil }
+
+        entries.append(["policy.json", digest(policy)])
+
         guard let data = try? JSONEncoder().encode(entries) else { return nil }
 
         return digest(data)
     }
 
     private static func safeData(_ file: URL, limit: Int = 1_048_576) -> Data? {
-        guard file.resolvingSymlinksInPath().path == file.path,
-            let attributes = try? FileManager.default.attributesOfItem(atPath: file.path),
-            attributes[.type] as? FileAttributeType == .typeRegular,
-            attributes[.ownerAccountID] as? UInt32 == getuid(),
-            let mode = attributes[.posixPermissions] as? Int, mode & 0o022 == 0,
-            let bytes = attributes[.size] as? Int, bytes <= limit
-        else { return nil }
-
-        return try? Data(contentsOf: file, options: .mappedIfSafe)
+        try? LocalFile.read(file, limit: limit, trusted: true)
     }
 
     private static func digest(_ data: Data) -> String {
@@ -135,11 +178,10 @@ enum Maintenance {
         return child
     }
 
-    private static func readOutput(_ file: FileHandle) async -> String {
+    private static func readOutput(_ file: FileHandle, limit: Int = 1_048_576) async -> Data {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
                 var data = Data()
-                let limit = 1_048_576
 
                 do {
                     while let chunk = try file.read(upToCount: 8192), !chunk.isEmpty {
@@ -150,7 +192,7 @@ enum Maintenance {
                     data.removeAll()
                 }
 
-                continuation.resume(returning: data.count <= limit ? String(decoding: data, as: UTF8.self) : "")
+                continuation.resume(returning: data.count <= limit ? data : Data())
             }
         }
     }
@@ -179,7 +221,7 @@ enum Maintenance {
     private static func run(_ process: Process, timeout: TimeInterval? = nil) async throws -> Int32 {
         try await withCheckedThrowingContinuation { continuation in
             process.terminationHandler = { child in
-                continuation.resume(returning: child.terminationStatus)
+                continuation.resume(returning: child.terminationReason == .exit ? child.terminationStatus : -1)
             }
 
             do {
@@ -214,14 +256,83 @@ enum Maintenance {
         return id
     }
 
-    @concurrent static func runDryCheck() async -> DryRunResult {
-        guard let binary = safeData(node, limit: 150_000_000),
-            digest(binary) == "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b",
-            await schedule() == .loaded
-        else {
-            return .notStarted
+    private func ready(_ profile: Profile) async -> Bool {
+        guard profile.folder.path == folder.path, Self.verified(in: folder, reports: profile.reports) != nil,
+            await schedule() == .loaded, let binary = Self.safeData(Self.node, limit: 150_000_000),
+            Self.digest(binary) == "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b",
+            let current = try? Profile.open(folder), current.preferences == profile.preferences,
+            Self.verified(in: folder, reports: current.reports) != nil
+        else { return false }
+
+        return true
+    }
+
+    @concurrent func runProject(_ request: ProjectRequest, in profile: Profile) async throws -> String {
+        guard await ready(profile),
+            let project = profile.preferences.projects.first(where: { $0.repository == request.repo }),
+            ProjectRequest(project, preferences: profile.preferences) == request
+        else { throw ProjectCheckError.unavailable }
+
+        return try await Self.check(request, in: profile) { process in try await Self.run(process) }
+    }
+
+    static func check(
+        _ request: ProjectRequest,
+        in profile: Profile,
+        launch: @Sendable (Process) async throws -> Int32
+    ) async throws -> String {
+        let process = process(node, [runner.path, "--dry-project"])
+        let input = Pipe()
+        let output = Pipe()
+        process.standardInput = input
+        process.standardOutput = output
+        let bytes = try request.input()
+        let writer = input.fileHandleForWriting
+
+        guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw ProjectCheckError.unavailable }
+
+        async let response = readOutput(output.fileHandleForReading, limit: 4_194_303)
+        async let send: Void = writeInput(bytes, to: writer)
+        let status: Int32
+
+        do {
+            status = try await launch(process)
+        } catch {
+            try? input.fileHandleForReading.close()
+            try? output.fileHandleForWriting.close()
+            throw ProjectCheckError.unavailable
         }
 
+        try? input.fileHandleForReading.close()
+        try? output.fileHandleForWriting.close()
+
+        do {
+            try await send
+        } catch {
+            throw ProjectCheckError.response
+        }
+
+        let report = try await ProjectReport.validate(
+            response,
+            repo: request.repo,
+            preset: request.preset,
+            exit: status
+        )
+        return try profile.saveProjectReport(report)
+    }
+
+    @concurrent private static func writeInput(_ data: Data, to file: FileHandle) async throws {
+        defer { try? file.close() }
+        try file.write(contentsOf: data)
+    }
+
+    @concurrent func runDryCheck(in profile: Profile) async -> DryRunResult {
+        guard await ready(profile) else { return .notStarted }
+
+        return await Self.runDryCheck()
+    }
+
+    private static func runDryCheck() async -> DryRunResult {
         guard let output = dryRunOutput() else { return .launchFailed }
         defer { try? output.close() }
 
