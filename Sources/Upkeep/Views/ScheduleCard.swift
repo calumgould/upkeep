@@ -2,40 +2,25 @@ import SwiftUI
 
 struct ScheduleCard: View {
     let model: Dashboard
-    @Environment(\.colorScheme) private var scheme
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "calendar.badge.clock")
-                .font(.system(size: 24, weight: .medium))
-                .foregroundStyle(scheme == .dark ? Color(red: 0.65, green: 0.66, blue: 1) : .indigo)
-                .frame(width: 36)
+        HStack(spacing: 8) {
+            Image(systemName: model.schedule.isLoaded ? "calendar.badge.clock" : "info.circle")
 
-            VStack(alignment: .leading, spacing: 4) {
-                SectionLabel(model.schedule.isLoaded ? "Next quarterly run" : "Quarterly due date")
+            if model.schedule.isLoaded {
+                Text("Next run")
+                Spacer()
                 Text(model.nextRun?.formatted(date: .abbreviated, time: .shortened) ?? "Date unavailable")
-                    .font(.system(size: 14, weight: .semibold))
+                    .fontWeight(.medium).foregroundStyle(.primary)
+            } else {
+                Text(model.schedule.message ?? "Checking the schedule…")
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 0)
             }
-
-            Spacer(minLength: 0)
-
-            let loaded = model.schedule.isLoaded
-            Chip(
-                title: model.schedule.rawValue,
-                symbol: loaded ? "checkmark.circle.fill" : "info.circle",
-                tint: loaded ? (scheme == .dark ? .mint : Color(red: 0, green: 0.46, blue: 0.32)) : .secondary
-            )
         }
-        .padding(14)
-        .background(
-            LinearGradient(
-                colors: [.indigo.opacity(0.10), .teal.opacity(0.06)],
-                startPoint: .leading,
-                endPoint: .trailing
-            ),
-            in: RoundedRectangle(cornerRadius: 15)
-        )
-        .card()
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 4)
         .help(model.schedule.message ?? "1 January, 1 April, 1 July and 1 October at 18:00 local time")
     }
 }

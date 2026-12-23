@@ -4,9 +4,21 @@ struct SecurityView: View {
     let report: Report
 
     var body: some View {
-        if let findings = report.unresolved {
-            let high = findings.filter { ["critical", "high"].contains($0.severity) }.count
-            SectionLabel("\(findings.count) unresolved · \(high) high or critical")
+        if let findings = report.auditFindings {
+            if report.updated != nil {
+                SectionLabel("Proposal · npm audit")
+            } else if report.baseline != nil {
+                SectionLabel("Baseline · npm audit")
+            } else {
+                SectionLabel("npm audit · Stage unknown")
+            }
+
+            if findings.isEmpty {
+                Text("The audit found no unresolved npm advisories.")
+            } else {
+                let high = findings.filter { ["critical", "high"].contains($0.severity) }.count
+                Text("\(findings.count) unresolved · \(high) high or critical").foregroundStyle(.secondary)
+            }
 
             ForEach(findings.indices, id: \.self) { index in
                 let finding = findings[index]
@@ -23,7 +35,7 @@ struct SecurityView: View {
                 Divider()
             }
         } else {
-            Text("The report has no security results.")
+            Text("The report doesn’t include npm audit results.")
         }
     }
 }

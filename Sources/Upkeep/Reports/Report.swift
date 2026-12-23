@@ -8,18 +8,20 @@ enum Status: String {
     case running = "Running"
     case stale = "Interrupted"
     case unknown = "Check run"
-    case invalid = "Unreadable"
+    case unreadable = "Unreadable"
+    case invalid = "Incomplete"
     case missing = "No report"
     case current = "Current"
     case deferred = "Deferred"
     case ready = "Ready"
     case pushed = "Pushed"
     case pullRequest = "PR created"
+    case deploying = "Checking"
     case deployment = "Deployment"
 
     var isProblem: Bool {
         switch self {
-        case .failed, .blocked, .stale, .unknown, .invalid, .deployment: true
+        case .failed, .blocked, .stale, .unknown, .unreadable, .invalid, .deployment: true
         default: false
         }
     }
@@ -42,12 +44,21 @@ struct Report: Decodable {
         let versions: [String]
     }
 
+    struct Review: Decodable {
+        let verdict: String?
+        let reason: String?
+
+        var approved: Bool { verdict == "approve" && reason == "clear" }
+    }
+
     struct Snapshot: Decodable {
         struct Checks: Decodable {
             struct Tests: Decodable {
                 let passed: Int
                 let total: Int
                 let skipped: Int?
+                let files: Int?
+                let suite: String?
 
                 var summary: String {
                     var text = "\(passed)/\(total) passed"
@@ -81,12 +92,23 @@ struct Report: Decodable {
                 !failed.isEmpty || tests.map { $0.passed < $0.total } == true
             }
 
+            func matchesSuite(in baseline: Checks, minimumFiles: Int) -> Bool {
+                guard passed.contains("test"), baseline.passed.contains("test"),
+                    let before = baseline.tests, let tests, tests.passed == before.passed,
+                    tests.skipped == 0, before.skipped == 0,
+                    let files = tests.files, files > 0, files >= minimumFiles, before.files == files,
+                    let suite = tests.suite, suite.wholeMatch(of: /[a-f0-9]{64}/) != nil
+                else { return false }
+
+                return before.suite == suite
+            }
+
             var testSummary: String {
                 if failed.contains("test") { return "Tests failed" }
 
                 if hasInvalidTestCounts { return "Check test counts" }
 
-                return tests?.summary ?? "No test suite"
+                return tests?.summary ?? "No test results recorded"
             }
         }
 
@@ -102,6 +124,7 @@ struct Report: Decodable {
     let outcome: String
     let failure: String?
     let reasons: [String]?
+    let review: Review?
     let deployment: String?
     let changes: [Update]?
     let refresh: [String]?
@@ -112,6 +135,12 @@ struct Report: Decodable {
     let unresolved: [Finding]?
     private let url: String?
     private let sha: String?
+
+    var auditFindings: [Finding]? {
+        if baseline == nil && updated == nil && unresolved?.isEmpty == true { return nil }
+
+        return unresolved
+    }
 
     var hasOversizedChecks: Bool {
         [baseline, updated].compactMap { $0?.checks }.contains { $0.passed.count + $0.failed.count > 64 }
@@ -127,7 +156,6 @@ struct Report: Decodable {
 
     var status: Status {
         switch outcome {
-        case "pushed" where live && !deploymentConfirmed: return .deployment
         case "pushed; check deployment": return live ? .deployment : .invalid
         case "waiting for prerequisites": return live ? .waiting : .invalid
         case "blocked": return .blocked
@@ -142,6 +170,8 @@ struct Report: Decodable {
         if baseline?.checks.hasInvalidTestCounts == true || updated?.checks.hasInvalidTestCounts == true {
             return .invalid
         }
+
+        if let review, !review.approved && review.verdict != "pr" { return .invalid }
 
         let result: Status
 
@@ -160,9 +190,9 @@ struct Report: Decodable {
         else { return .invalid }
 
         if result == .deferred || result == .current {
-            guard changes.isEmpty, unresolved?.isEmpty == true, deferred.isEmpty == (result == .current) else {
-                return .invalid
-            }
+            guard review == nil, changes.isEmpty, unresolved?.isEmpty == true,
+                deferred.isEmpty == (result == .current)
+            else { return .invalid }
 
             return result
         }
@@ -177,15 +207,15 @@ struct Report: Decodable {
             return result
         }
 
-        guard let unresolved, let refresh else { return .unknown }
+        let minimumFiles = ["canasta-stats": 28, "calumgould.com": 0, "chessy": 45, "invoice-app": 8]
 
-        guard reasons.isEmpty, refresh.isEmpty, updated.warningCount == 0,
-            unresolved.allSatisfy({ ["low", "moderate"].contains($0.severity) }),
-            let tests = baseline.checks.tests, tests.passed > 0,
-            updated.checks.tests?.passed == tests.passed, !live || commitURL != nil
+        guard let minimum = minimumFiles[repo], review?.approved == true, reasons.isEmpty,
+            refresh?.isEmpty == true, updated.warningCount == 0,
+            unresolved?.allSatisfy({ ["low", "moderate"].contains($0.severity) }) == true,
+            updated.checks.matchesSuite(in: baseline.checks, minimumFiles: minimum), !live || commitURL != nil
         else { return .invalid }
 
-        return result
+        return live && !deploymentConfirmed ? .deployment : result
     }
 
     private var testSummary: String? {
@@ -204,16 +234,27 @@ struct Report: Decodable {
                 return tests.passed == 1 ? "1 test" : "\(tests.passed) tests"
             }
 
-            return "No test suite"
+            return "No test results"
         }
 
         return nil
     }
 
+    var decision: String {
+        switch outcome {
+        case "would open PR": "Would open a pull request"
+        case "would push": "Would push to main"
+        case "opened PR": "Opened a pull request"
+        case "waiting for prerequisites": "Waiting for Docker or GitHub"
+        case "pushed": "Pushed to main"
+        default: outcome.prefix(1).uppercased() + outcome.dropFirst()
+        }
+    }
+
     var summary: String {
         if let failure { return failure }
 
-        guard let changes else { return outcome.capitalized }
+        guard let changes else { return decision }
 
         let updates = changes.count == 1 ? "1 update" : "\(changes.count) updates"
         return [updates, testSummary].compactMap { $0 }.joined(separator: "  ·  ")
@@ -222,7 +263,7 @@ struct Report: Decodable {
     var pullRequestURL: URL? {
         let prefix = "https://github.com/calumgould/\(repo)/pull/"
 
-        guard live, outcome == "opened PR", let url, url.hasPrefix(prefix),
+        guard live, Maintenance.targets.contains(repo), outcome == "opened PR", let url, url.hasPrefix(prefix),
             let number = Int(url.dropFirst(prefix.count)), number > 0, url == "\(prefix)\(number)"
         else {
             return nil
@@ -232,7 +273,8 @@ struct Report: Decodable {
     }
 
     var commitURL: URL? {
-        guard live, ["pushed", "pushed; check deployment", "opened PR"].contains(outcome),
+        guard live, Maintenance.targets.contains(repo),
+            ["pushed", "pushed; check deployment", "opened PR"].contains(outcome),
             let sha, sha.wholeMatch(of: /[a-f0-9]{40}/) != nil
         else { return nil }
 

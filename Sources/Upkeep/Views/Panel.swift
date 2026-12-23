@@ -30,12 +30,14 @@ struct Panel: View {
                         .keyboardShortcut("[", modifiers: .command)
 
                     Text(page.title).font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1).help(page.title).accessibilityAddTraits(.isHeader)
                 } else {
                     if let icon = NSImage(named: "Upkeep.icns") {
                         Image(nsImage: icon).resizable().frame(width: 38, height: 38).accessibilityHidden(true)
                     }
 
                     Text("Upkeep").font(.system(size: 20, weight: .bold, design: .rounded))
+                        .accessibilityAddTraits(.isHeader)
                 }
 
                 Spacer()
@@ -62,20 +64,32 @@ struct Panel: View {
                 RunHistoryView(history: model.history) { path.append(.batch($0.id)) }
             case .batch(let id):
                 if let batch = run(id) {
-                    RunLabel(batch: batch)
-                    ProjectList(batch: batch, path: $path)
+                    VStack(alignment: .leading, spacing: 4) {
+                        RunLabel(batch: batch)
+                        Text(batch.summary).font(.callout).foregroundStyle(.secondary)
+                    }
+
+                    let projects = batch.rows.map { Project.reportOnly($0.id) }
+                    ProjectList(projects: projects, batch: batch, historical: true, path: $path)
                 } else {
                     Text("This run is no longer available.")
                 }
             case .project(let project, let id):
-                ProjectReview(project: project, batch: run(id))
-            case .settings: SettingsView()
+                let batch = id == nil ? model.history.latest : run(id)
+                let linked = model.projects.first { $0.reportID == project.reportID }
+                let selected = id == nil ? project : linked ?? project
+                ProjectReview(model: model, project: selected, batch: project.reportID == nil ? nil : batch)
+            case .settings: SettingsView(model: model)
             case .confirm: DryRunConfirmation(model: model) { path = [] }
             }
         }
         .padding(16)
         .frame(width: 396)
         .background(.regularMaterial)
+        .onChange(of: model.projects, initial: true) {
+            if case .project(let project, nil) = path.last, !model.projects.contains(project) { path = [] }
+        }
+        .onChange(of: path) { model.editorError = nil }
         .onExitCommand {
             if path.isEmpty {
                 NSApp.keyWindow?.orderOut(nil)

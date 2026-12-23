@@ -7,12 +7,19 @@ struct ProjectReview: View {
         case security
     }
 
+    let model: Dashboard
     let project: Project
     let batch: Batch?
     @State private var tab = Tab.checks
-    @State private var openError: String?
 
-    private var row: ResultRow? { batch?.rows.first { $0.id == project.id } }
+    private var row: ResultRow? { batch?.rows.first { $0.id == project.reportID } }
+    private var tracked: Bool { model.projects.contains(project) }
+
+    private var missingReport: String {
+        if let row { return row.summary }
+
+        return model.history.unavailable ? "Upkeep can’t read the reports folder." : "No results yet."
+    }
 
     var body: some View {
         if let batch {
@@ -28,8 +35,8 @@ struct ProjectReview: View {
 
             Picker("Report section", selection: $tab) {
                 Text("Checks").tag(Tab.checks)
-                Text("Updates\(count(report.changes))").tag(Tab.updates)
-                Text("Security\(count(report.unresolved))").tag(Tab.security)
+                Text("Updates").tag(Tab.updates)
+                Text("Security\(count(report.auditFindings))").tag(Tab.security)
             }
             .pickerStyle(.segmented)
             .labelsHidden()
@@ -47,26 +54,52 @@ struct ProjectReview: View {
             }
             .frame(height: 294)
             .id(tab)
+        } else if project.reportID == nil, let path = project.path {
+            VStack(alignment: .leading, spacing: 8) {
+                Label("Local folder", systemImage: "folder").font(.headline)
+                Text(path).lineLimit(2).truncationMode(.middle).help(path)
+                Text("No report linked. Adding this folder doesn’t schedule maintenance.")
+                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(14)
+            .card()
         } else {
             ContentUnavailableView(
                 row?.status.rawValue ?? "No report",
                 systemImage: "doc.text.magnifyingglass",
-                description: Text(row?.summary ?? "Reports appear here after the project’s first check.")
+                description: Text(missingReport)
             )
             .frame(height: 165)
         }
 
-        VStack(spacing: 7) {
-            HStack {
-                Button {
-                    Task { await openProject() }
-                } label: {
-                    Label("Open in Zed", systemImage: "arrow.up.right.square")
+        VStack(spacing: 10) {
+            if let id = project.reportID {
+                HStack {
+                    Text("Report: \(id)").font(.callout).foregroundStyle(.secondary)
+                    Spacer()
+                    if tracked { ProjectButton(model: model, project: project) }
                 }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut("o")
+            }
+
+            HStack {
+                if tracked && project.path != nil {
+                    Button {
+                        Task { await model.openInEditor(project) }
+                    } label: {
+                        Label("Open in Editor", systemImage: "arrow.up.right.square")
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .keyboardShortcut("o")
+                    .disabled(model.choosingEditor)
+                    .help("Open the local folder, not the proposed changes")
+                } else if tracked {
+                    Text("Edit to link a folder.").font(.callout).foregroundStyle(.secondary)
+                }
 
                 Spacer()
+
+                if project.reportID == nil && tracked { ProjectButton(model: model, project: project) }
 
                 if let file = row?.file {
                     Button {
@@ -79,9 +112,7 @@ struct ProjectReview: View {
             }
             .controlSize(.large)
 
-            Text(openError ?? "Zed opens the local project, not the proposed changes.")
-                .font(.caption)
-                .foregroundStyle(openError == nil ? Color.secondary : .red)
+            if let error = model.editorError { Text(error).font(.callout).foregroundStyle(.red) }
         }
     }
 
@@ -91,35 +122,11 @@ struct ProjectReview: View {
 
     private func decision(for row: ResultRow, report: Report) -> String {
         switch row.status {
-        case .stale, .unknown, .invalid, .deployment: return row.summary
-        default: break
-        }
-
-        switch report.outcome {
-        case "would open PR": return "Would open a pull request"
-        case "would push": return "Would push to main"
-        case "opened PR": return "Opened a pull request"
-        case "waiting for prerequisites": return "Waiting for the required tools or services"
-        default: return report.outcome.prefix(1).uppercased() + report.outcome.dropFirst()
-        }
-    }
-
-    private func openProject() async {
-        openError = nil
-
-        guard let directory = await project.existingDirectory() else {
-            openError = "Upkeep can’t find the project folder. Check the path and folder permissions."
-            return
-        }
-
-        do {
-            try await NSWorkspace.shared.open(
-                [directory],
-                withApplicationAt: URL(filePath: "/Applications/Zed.app"),
-                configuration: NSWorkspace.OpenConfiguration()
-            )
-        } catch {
-            openError = "Upkeep couldn’t open this project in Zed."
+        case .stale, .unknown, .invalid, .deploying, .deployment: return row.summary
+        case .failed where report.live && report.pullRequestURL == nil: return "Check the live run on GitHub"
+        case .failed where report.outcome == "would push": return "The checks don’t support a push"
+        case .blocked: return "The runner stopped this project"
+        default: return report.decision
         }
     }
 }

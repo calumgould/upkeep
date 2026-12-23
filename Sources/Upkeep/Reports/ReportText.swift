@@ -4,6 +4,8 @@ enum ReportText {
     static func checkName(_ name: String) -> String {
         switch name {
         case "immutable install": "Install locked versions"
+        case "refresh": "Indirect updates"
+        case "resolver": "Dependency resolution"
         case "check": "Project checks"
         case "spelling": "Spelling"
         case "typecheck": "Type check"
@@ -17,6 +19,24 @@ enum ReportText {
         case "build": "Build"
         default: name
         }
+    }
+
+    static func warning(_ fingerprint: String) -> String? {
+        if fingerprint.wholeMatch(of: /YN[0-9]{4}/) != nil { return fingerprint }
+
+        guard let match = fingerprint.wholeMatch(of: /(?:(.+):)?(YN[0-9]{4}|warning):[a-f0-9]{64}/) else {
+            return nil
+        }
+
+        let code = String(match.2)
+
+        guard let name = match.1 else { return code }
+
+        let check = checkName(String(name))
+
+        guard check != name else { return code == "warning" ? nil : code }
+
+        return code == "warning" ? check : "\(check): \(code)"
     }
 
     static func deferral(_ reason: String) -> String {
@@ -39,7 +59,7 @@ enum ReportText {
         case "The automated suite is missing, incomplete or changed.":
             return "The automated tests are missing, incomplete or different."
         case "Check the dependency or build warnings.":
-            return "Review the dependency or build warnings."
+            return "Check the warnings in the proposal. The report doesn’t include the full messages."
         case "Check the affected flows on an iOS device.":
             return "Test the affected features on an iOS device."
         case "Check runtime behaviour beyond the local suite.":

@@ -2,7 +2,7 @@ import Foundation
 
 enum Schedule: String {
     case checking = "Checking"
-    case loaded = "Loaded"
+    case loaded = "Ready"
     case active = "Running"
     case missing = "Not installed"
     case unloaded = "Not loaded"
@@ -13,12 +13,24 @@ enum Schedule: String {
         case .checking, .loaded: nil
         case .active: "Quarterly maintenance is running."
         case .missing: "The quarterly schedule isn’t installed."
-        case .unloaded: "Upkeep couldn’t confirm that the schedule is active."
-        case .changed: "Upkeep couldn’t verify the schedule or the maintenance runner."
+        case .unloaded: "Upkeep couldn’t check whether macOS loaded the schedule."
+        case .changed: "The schedule or runner didn’t pass the setup checks."
         }
     }
 
     var isLoaded: Bool { self == .loaded || self == .active }
+
+    static func dueQuarter(at date: Date, timeZone: TimeZone = .current) -> String? {
+        var calendar = Calendar(identifier: .gregorian)
+        calendar.timeZone = timeZone
+
+        guard let next = next(after: date, timeZone: timeZone),
+            let due = calendar.date(byAdding: .month, value: -3, to: next)
+        else { return nil }
+
+        let quarter = (calendar.component(.month, from: due) - 1) / 3 + 1
+        return "\(calendar.component(.year, from: due))-Q\(quarter)"
+    }
 
     static func next(after date: Date, timeZone: TimeZone = .current) -> Date? {
         var calendar = Calendar(identifier: .gregorian)

@@ -6,27 +6,28 @@ struct DryRunConfirmation: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("Canasta Stats, Portfolio, Chessy and Daybook", systemImage: "square.stack.3d.up")
-                .font(.headline)
+            Label("Projects the runner checks", systemImage: "square.stack.3d.up").font(.headline)
+
+            Text(Maintenance.targets.formatted(.list(type: .and)))
+            Text("Your dashboard choices don’t change this list.").foregroundStyle(.secondary)
 
             Text(
                 """
-                The runner reads GitHub and package data, runs checks in Docker and saves private reports. \
+                The runner reads GitHub and package data. It runs checks in Docker and saves private reports. \
                 It won’t edit your projects, push changes or open pull requests.
                 """
             )
 
             Text(
                 """
-                Check that Docker is running and Pi uses your personal Codex account. \
+                Start Docker Desktop. Check that Pi uses your enrolled personal Codex account. \
                 The runner may refresh your sign-in.
                 """
             )
             .foregroundStyle(.secondary)
 
-            if !model.canRun {
-                Text(model.schedule.message ?? "Maintenance is busy or reports are unavailable.")
-                    .foregroundStyle(.orange)
+            if let reason = model.dryRunUnavailable {
+                Text(reason).foregroundStyle(.secondary)
             }
         }
         .fixedSize(horizontal: false, vertical: true)

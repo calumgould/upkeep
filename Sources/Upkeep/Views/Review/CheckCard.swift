@@ -18,29 +18,37 @@ struct CheckCard: View {
                     )
 
                 ForEach(names, id: \.self) { name in
+                    let failed = checks.failed.contains(name)
+                    let passed = checks.passed.contains(name)
+                    let label = ReportText.checkName(name)
+
                     HStack(alignment: .firstTextBaseline, spacing: 5) {
-                        if checks.failed.contains(name) {
-                            Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.red)
-                                .accessibilityLabel("Failed")
-                        } else if checks.passed.contains(name) {
-                            Image(systemName: "checkmark.circle.fill")
-                                .foregroundStyle(.green)
-                                .accessibilityLabel("Passed")
+                        if failed {
+                            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+                        } else if passed {
+                            Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
                         } else {
-                            Image(systemName: "minus.circle")
-                                .foregroundStyle(.secondary)
-                                .accessibilityLabel("Not recorded")
+                            Image(systemName: "minus.circle").foregroundStyle(.secondary)
                         }
 
-                        Text(ReportText.checkName(name)).help(name)
+                        Text(label).help(name)
                     }
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel(label)
+                    .accessibilityValue(failed ? "Failed" : passed ? "Passed" : "Not recorded")
                 }
 
                 if snapshot.warningCount > 0 {
                     let count = snapshot.warningCount
+                    let warnings = (snapshot.warnings ?? []) + (checks.warnings ?? [])
+                    let details = Set(warnings.compactMap(ReportText.warning)).sorted()
+
                     Label(count == 1 ? "1 warning" : "\(count) warnings", systemImage: "exclamationmark.triangle")
                         .foregroundStyle(.secondary)
+
+                    if !details.isEmpty {
+                        Text(details.joined(separator: "\n")).font(.caption)
+                    }
                 }
             } else {
                 Text("Not recorded").foregroundStyle(.secondary)

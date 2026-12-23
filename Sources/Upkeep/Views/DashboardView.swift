@@ -5,26 +5,19 @@ struct DashboardView: View {
     @Binding var path: [Page]
 
     var body: some View {
-        VStack(spacing: 10) {
-            ScheduleCard(model: model)
-
+        VStack(alignment: .leading, spacing: 10) {
             if model.busy {
                 HStack {
                     ProgressView().controlSize(.small)
                     Text(model.running ? "Dry run in progress…" : "Maintenance in progress…")
-                    Spacer()
                 }
-                .font(.callout)
-            } else if let message = model.schedule.message {
-                Label(message, systemImage: "info.circle")
-                    .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            } else if let notice = model.notice {
+            }
+
+            if let notice = model.notice {
                 HStack {
-                    Text(notice).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    Text(notice).fixedSize(horizontal: false, vertical: true)
                     Spacer()
-                    IconButton(title: "Dismiss", symbol: "xmark") { model.notice = nil }
+                    IconButton(title: "Dismiss dry run notice", symbol: "xmark") { model.notice = nil }
                 }
             }
 
@@ -32,31 +25,66 @@ struct DashboardView: View {
                 Button {
                     path.append(.batch(live.id))
                 } label: {
-                    Label("Live run needs attention · \(live.id)", systemImage: "exclamationmark.triangle")
+                    Label(
+                        "Live run \(live.id) · \(live.summary)",
+                        systemImage: live.isRunning ? "clock" : "exclamationmark.triangle"
+                    )
                 }
                 .buttonStyle(.link)
             }
+
+            if let batch = model.history.latest {
+                Button {
+                    path.append(.batch(batch.id))
+                } label: {
+                    VStack(alignment: .leading, spacing: 6) {
+                        HStack {
+                            Text(batch.summary).font(.headline)
+                            Spacer()
+                            Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.secondary)
+                        }
+
+                        HStack(spacing: 10) {
+                            SectionLabel("Last run")
+                            RunLabel(batch: batch)
+                        }
+                    }
+                    .padding(.horizontal, 4)
+                }
+                .buttonStyle(HoverStyle())
+                .help("View all reports for this run")
+            } else if model.history.unavailable {
+                Label("Upkeep can’t read the reports folder.", systemImage: "exclamationmark.triangle")
+            } else if !model.projects.isEmpty {
+                Text(model.refreshing ? "Loading…" : "No reports yet").foregroundStyle(.secondary)
+            }
         }
+        .font(.callout)
+        .frame(maxWidth: .infinity, alignment: .leading)
 
         VStack(spacing: 8) {
-            HStack(spacing: 10) {
-                SectionLabel("Last run")
-
-                if let batch = model.history.latest {
-                    RunLabel(batch: batch)
-                } else {
-                    Text(
-                        model.history.unavailable
-                            ? "Reports unavailable" : model.refreshing ? "Loading…" : "No reports yet"
-                    )
-                    .foregroundStyle(.secondary)
-                    Spacer()
-                }
+            HStack {
+                SectionLabel("Projects")
+                Spacer()
+                ProjectButton(model: model)
             }
-            .padding(.horizontal, 4)
+            .padding(.leading, 4)
 
-            ProjectList(batch: model.history.latest, path: $path)
+            if model.preferences == nil {
+                Text(ProjectError.invalid.rawValue).fixedSize(horizontal: false, vertical: true)
+            } else if model.projects.isEmpty {
+                ContentUnavailableView(
+                    "No projects",
+                    systemImage: "folder",
+                    description: Text("Add a local folder to open it in your editor and see any matching reports.")
+                )
+                .frame(height: 156)
+            } else {
+                ProjectList(projects: model.projects, batch: model.history.latest, path: $path)
+            }
         }
+
+        ScheduleCard(model: model)
 
         HStack(spacing: 10) {
             Button {
@@ -64,14 +92,13 @@ struct DashboardView: View {
             } label: {
                 Label("Start dry run…", systemImage: "play.fill").frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent)
             .disabled(!model.canRun)
-            .help(model.schedule.message ?? "Check the four maintained projects without publishing")
+            .help(model.dryRunUnavailable ?? "Check the runner’s projects without publishing")
 
             Button {
                 path.append(.history)
             } label: {
-                Label("History", systemImage: "clock.arrow.circlepath")
+                Label("Run history", systemImage: "clock.arrow.circlepath")
             }
             .keyboardShortcut("y")
 

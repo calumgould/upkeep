@@ -5,7 +5,8 @@ struct UpdatesView: View {
 
     var body: some View {
         if let total = report.dependenciesChecked {
-            Text("\(total) direct dependencies checked").foregroundStyle(.secondary)
+            Text(total == 1 ? "1 direct dependency checked" : "\(total) direct dependencies checked")
+                .foregroundStyle(.secondary)
         }
 
         if let changes = report.changes {
@@ -20,7 +21,7 @@ struct UpdatesView: View {
 
         if let refresh = report.refresh, !refresh.isEmpty {
             SectionLabel("Indirect dependencies")
-            Text("The runner tried to update these packages within the allowed version ranges.")
+            Text("The runner selected these packages for an update within the allowed version ranges.")
             Text(refresh.joined(separator: ", "))
         }
 

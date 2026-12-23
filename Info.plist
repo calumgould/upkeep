@@ -12,6 +12,6 @@
     <key>LSMinimumSystemVersion</key><string>27.0</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSDocumentsFolderUsageDescription</key><string>Upkeep checks that the project folder exists before it opens the folder in Zed.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Upkeep checks the folder you choose and uses a source file to find your default editor.</string>
 </dict>
 </plist>

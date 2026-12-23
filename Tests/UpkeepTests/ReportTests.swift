@@ -37,14 +37,25 @@ private func report(_ fields: String) throws -> Report {
 }
 
 private let update = #"{"name":"lint","current":"1","latest":"2","major":true}"#
-private let baseline = #"{"checks":{"passed":["test"],"failed":[],"tests":{"passed":27,"total":27}}}"#
+private let suite = String(repeating: "b", count: 64)
+private let baseline = #"""
+    {"warnings":[],"checks":{"passed":["test"],"failed":[],"warnings":[],
+    "tests":{"passed":635,"total":635,"skipped":0,"files":45,"suite":"\#(suite)"}}}
+    """#
 private let proposal = #"""
     "dependenciesChecked":12,"changes":[\#(update)],"deferred":[],"baseline":\#(baseline),"updated":\#(baseline),
-    "unresolved":[],"refresh":[]
+    "unresolved":[],"refresh":[],"review":{"verdict":"approve","reason":"clear"}
     """#
 private let publication = #"""
     "live":true,"sha":"\#(String(repeating: "a", count: 40))"
     """#
+
+@Test func emptyAuditNeedsASnapshot() throws {
+    let fields = #""live":false,"outcome":"blocked","unresolved":[]"#
+
+    #expect(try report(fields).auditFindings == nil)
+    #expect(try report(fields + #","baseline":\#(baseline)"#).auditFindings?.isEmpty == true)
+}
 
 @Test func checksEvidenceForCompletedReports() throws {
     let unchanged = #"""
@@ -74,11 +85,43 @@ private let publication = #"""
 
     let ready = #"\#(proposal),"live":false,"outcome":"would push","reasons":[]"#
 
-    for counts in [#""total":26"#, #""total":27,"skipped":1"#] {
-        let inconsistent = ready.replacing(#""total":27"#, with: counts)
+    for counts in [#""total":634,"skipped":0"#, #""total":635,"skipped":1"#] {
+        let inconsistent = ready.replacing(#""total":635,"skipped":0"#, with: counts)
 
         #expect(try report(inconsistent).status == .invalid)
     }
+}
+
+@Test func mainRequiresTheSamePassingSuiteAndIndependentApproval() throws {
+    let dry = #"\#(proposal),"live":false,"outcome":"would push","reasons":[]"#
+    let live = #"""
+        \#(publication),\#(proposal),"outcome":"pushed","deployment":"No release expected","reasons":[]
+        """#
+
+    for fields in [dry, live] {
+        for candidate in [
+            baseline.replacing(suite, with: String(repeating: "c", count: 64)),
+            baseline.replacing(#""test""#, with: #""lint""#),
+            baseline.replacing(#""files":45,"#, with: ""),
+            baseline.replacing(#""skipped":0,"#, with: ""),
+        ] {
+            let changed = fields.replacing(#""updated":\#(baseline)"#, with: #""updated":\#(candidate)"#)
+
+            #expect(try report(changed).status == .invalid)
+        }
+
+        #expect(try report(fields.replacing("45", with: "44")).status == .invalid)
+        #expect(try report(fields.replacing(suite, with: "")).status == .invalid)
+        #expect(try report(fields.replacing("approve", with: "pr")).status == .invalid)
+        #expect(try report(fields.replacing("clear", with: "unsafe")).status == .invalid)
+    }
+}
+
+@Test func warningsShowOnlyKnownChecksAndCodes() {
+    #expect(ReportText.warning("YN0066:\(suite)") == "YN0066")
+    #expect(ReportText.warning("format:check:warning:\(suite)") == "Formatting")
+    #expect(ReportText.warning("refresh:YN0060:\(suite)") == "Indirect updates: YN0060")
+    #expect(ReportText.warning(suite) == nil)
 }
 
 @Test func missingOrConflictingSecurityResultsCannotGiveTheAllClear() throws {
@@ -91,7 +134,7 @@ private let publication = #"""
         """#
 
     #expect(try report(current).status == .invalid)
-    #expect(try report(ready.replacing(#""unresolved":[],"#, with: "")).status == .unknown)
+    #expect(try report(ready.replacing(#""unresolved":[],"#, with: "")).status == .invalid)
     #expect(try report(ready.replacing(#""unresolved":[]"#, with: critical)).status == .invalid)
     #expect(try report(ready.replacing(#""refresh":[]"#, with: #""refresh":["example"]"#)).status == .invalid)
 }
@@ -105,14 +148,46 @@ private let publication = #"""
     #expect(try report(#"\#(fields),"deployment":"No release expected""#).status == .pushed)
 }
 
+@Test func onlyAnActiveQuarterCanAwaitDeployment() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let quarter = try #require(Schedule.dueQuarter(at: now))
+    let live = root.appending(path: quarter)
+    try manager.createDirectory(at: live, withIntermediateDirectories: true)
+    defer { try? manager.removeItem(at: root) }
+
+    let json = #"""
+        {"repo":"canasta-stats","quarter":"\#(quarter)",\#(publication),\#(proposal),"outcome":"pushed","reasons":[]}
+        """#
+    let file = live.appending(path: "canasta-stats.json")
+    try Data(json.utf8).write(to: file)
+    try manager.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+    try Data().write(to: live.appending(path: "canasta-stats.claimed"))
+
+    let active = History.read(at: root, now: now, schedule: .active)
+
+    #expect(active.latest?.isRunning == true)
+    #expect(active.latest?.hasProblem == false)
+    #expect(History.read(at: root, now: now, schedule: .loaded).latest?.rows.first?.status == .deployment)
+
+    let later = History.read(at: root, now: now.addingTimeInterval(7200), schedule: .active)
+
+    #expect(later.latest?.hasProblem == true)
+
+    try Data(json.replacing("pushed", with: "pushed; check deployment").utf8).write(to: file)
+    try manager.setAttributes([.modificationDate: now], ofItemAtPath: file.path)
+
+    #expect(History.read(at: root, now: now, schedule: .active).latest?.rows.first?.status == .deployment)
+}
+
 @Test func countsCreatedPullRequestEvenWhenChecksFailed() throws {
     let fields = #"""
         \#(publication),\#(proposal),"outcome":"opened PR","reasons":["Review"],
         "url":"https://github.com/calumgould/chessy/pull/34"
         """#
     let failed = try report(fields.replacing(#""failed":[]"#, with: #""failed":["lint"]"#))
-    let project = try #require(Project.all.first { $0.id == failed.repo })
-    let row = ResultRow(project: project, status: failed.status, report: failed)
+    let row = ResultRow(id: failed.repo, status: failed.status, report: failed)
     let batch = Batch(id: "2026-Q4", date: .now, live: true, rows: [row])
 
     #expect(try report(fields).status == .pullRequest)
@@ -155,6 +230,15 @@ private let publication = #"""
 
     #expect(dry.pullRequestURL == nil)
     #expect(dry.commitURL == nil)
+
+    let otherRepo = #"""
+        {"repo":"other","live":true,"outcome":"opened PR","sha":"\#(sha)",
+        "url":"https://github.com/calumgould/other/pull/1"}
+        """#
+    let untrusted = try JSONDecoder().decode(Report.self, from: Data(otherRepo.utf8))
+
+    #expect(untrusted.pullRequestURL == nil)
+    #expect(untrusted.commitURL == nil)
 }
 
 @Test func readsMixedHistoryWithoutHidingLiveProblems() throws {
@@ -192,7 +276,7 @@ private let publication = #"""
     let history = History.read(at: root)
     #expect(history.runs.map(\.id) == [trial.lastPathComponent, "2026-Q4"])
     #expect(history.latest?.rows.first { $0.id == "canasta-stats" }?.status == .running)
-    #expect(history.latest?.rows.filter { $0.status == .invalid }.count == 3)
+    #expect(history.latest?.rows.filter { $0.status == .unreadable }.count == 3)
     let blocked = try #require(history.liveAlert?.rows.first { $0.id == "chessy" })
     #expect(blocked.status == .unknown)
     #expect(blocked.summary.contains("Check GitHub"))
@@ -218,6 +302,6 @@ private let publication = #"""
     try Data(json.utf8).write(to: trial.appending(path: "chessy.json"))
 
     let row = try #require(History.read(at: root).latest?.rows.first { $0.id == "chessy" })
-    #expect(row.status == .invalid)
+    #expect(row.status == .unreadable)
     #expect(row.report == nil)
 }

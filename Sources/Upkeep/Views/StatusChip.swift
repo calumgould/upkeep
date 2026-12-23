@@ -27,9 +27,9 @@ struct StatusChip: View {
         switch status {
         case .review: "eye.fill"
         case .failed, .blocked: "xmark.circle.fill"
-        case .stale, .invalid, .unknown, .deployment: "exclamationmark.triangle.fill"
+        case .stale, .invalid, .unreadable, .unknown, .deployment: "exclamationmark.triangle.fill"
         case .pullRequest: "arrow.triangle.branch"
-        case .running: "arrow.triangle.2.circlepath"
+        case .running, .deploying: "arrow.triangle.2.circlepath"
         case .waiting, .deferred: "clock.fill"
         case .missing: "minus.circle"
         case .current, .pushed, .ready: "checkmark.circle.fill"
@@ -46,7 +46,7 @@ struct StatusChip: View {
         case .review, .waiting, .pullRequest:
             return scheme == .dark ? .orange : Color(red: 0.65, green: 0.35, blue: 0)
         case .deferred, .missing: return .secondary
-        case .running: return .blue
+        case .running, .deploying: return .blue
         default: return .green
         }
     }

@@ -6,38 +6,58 @@ import Testing
     let formatter = ISO8601DateFormatter()
     let zone = try #require(TimeZone(identifier: "Europe/London"))
 
-    for (now, next) in [
-        ("2027-01-01T17:59:59Z", "2027-01-01T18:00:00Z"),
-        ("2027-01-01T18:00:00Z", "2027-04-01T17:00:00Z"),
-        ("2027-09-02T10:00:00Z", "2027-10-01T17:00:00Z"),
-        ("2027-10-01T17:00:00Z", "2028-01-01T18:00:00Z"),
+    for (now, next, quarter) in [
+        ("2027-01-01T17:59:59Z", "2027-01-01T18:00:00Z", "2026-Q4"),
+        ("2027-01-01T18:00:00Z", "2027-04-01T17:00:00Z", "2027-Q1"),
+        ("2027-09-02T10:00:00Z", "2027-10-01T17:00:00Z", "2027-Q3"),
+        ("2027-10-01T17:00:00Z", "2028-01-01T18:00:00Z", "2027-Q4"),
     ] {
         let date = try #require(formatter.date(from: now))
         let nextRun = try #require(Schedule.next(after: date, timeZone: zone))
 
         #expect(formatter.string(from: nextRun) == next)
+        #expect(Schedule.dueQuarter(at: date, timeZone: zone) == quarter)
     }
 }
 
-@Test func rejectsUnexpectedScheduleAndLoadedCommand() throws {
+@Test func requiresExactRunnerXML() {
+    let node = Maintenance.node.path.replacing("&", with: "&amp;").replacing("<", with: "&lt;")
+    let runner = Maintenance.runner.path.replacing("&", with: "&amp;").replacing("<", with: "&lt;")
+    let xml = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+          <key>Label</key><string>com.calumgould.personal-app-maintenance</string>
+          <key>ProgramArguments</key><array><string>\(node)</string><string>\(runner)</string>\
+        <string>--scheduled</string></array>
+          <key>RunAtLoad</key><true/>
+          <key>StartCalendarInterval</key><array><dict>
+            <key>Month</key><integer>1</integer><key>Day</key><integer>1</integer>
+            <key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer>
+          </dict>
+        <dict>
+            <key>Month</key><integer>4</integer><key>Day</key><integer>1</integer>
+            <key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer>
+          </dict>
+        <dict>
+            <key>Month</key><integer>7</integer><key>Day</key><integer>1</integer>
+            <key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer>
+          </dict>
+        <dict>
+            <key>Month</key><integer>10</integer><key>Day</key><integer>1</integer>
+            <key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer>
+          </dict></array>
+        </dict></plist>\n
+        """
+
+    #expect(Maintenance.matchesSchedule(Data(xml.utf8)))
+    #expect(!Maintenance.matchesSchedule(Data(xml.dropLast().utf8)))
+    #expect(!Maintenance.matchesSchedule(Data(xml.replacing("--scheduled", with: "--dry").utf8)))
+}
+
+@Test func rejectsUnexpectedLoadedCommand() {
     let node = Maintenance.node.path
     let runner = Maintenance.runner.path
-    let command = [node, runner, "--scheduled"]
-    var plist: [String: Any] = [
-        "Label": Maintenance.label, "ProgramArguments": command, "RunAtLoad": true,
-        "StartCalendarInterval": [1, 4, 7, 10].map { ["Day": 1, "Hour": 18, "Minute": 0, "Month": $0] },
-    ]
-
-    func encoded() throws -> Data {
-        try PropertyListSerialization.data(fromPropertyList: plist, format: .xml, options: 0)
-    }
-
-    #expect(try Maintenance.matchesSchedule(encoded()))
-    plist["ProgramArguments"] = command + ["--extra"]
-    #expect(try !Maintenance.matchesSchedule(encoded()))
-    plist["ProgramArguments"] = command
-    plist["EnvironmentVariables"] = ["NODE_OPTIONS": "unexpected"]
-    #expect(try !Maintenance.matchesSchedule(encoded()))
 
     let printout = """
         path = \(Maintenance.agent.path)
@@ -55,6 +75,22 @@ import Testing
     #expect(Maintenance.loadedState(printout.replacing(runner, with: "/tmp/runner.mts")) == .changed)
     #expect(Maintenance.loadedState("") == .changed)
     #expect(Maintenance.dryArguments == [runner, "--dry"])
+}
+
+@Test func dryRunOnlyAcceptsItsOwnTrialDirectory() {
+    let started = Date(timeIntervalSince1970: 1_800_000_000)
+    let finished = started.addingTimeInterval(60)
+    let id = "trial-1800000000001"
+    let path = Maintenance.reports.path + "/" + id
+
+    #expect(Maintenance.trialID(from: path, started: started, finished: finished) == id)
+
+    for line in [id, path + "/..", path + "\n", path + "0", "/tmp/" + id] {
+        #expect(Maintenance.trialID(from: line, started: started, finished: finished) == nil)
+    }
+
+    #expect(Maintenance.trialID(from: path, started: finished, finished: finished) == nil)
+    #expect(Maintenance.trialID(from: path, started: started, finished: started) == nil)
 }
 
 @Test func snapshotDigestRejectsEditsAndLinks() throws {

@@ -21,5 +21,16 @@ struct UpkeepApp: App {
                 .help("Upkeep · \(model.status)")
         }
         .menuBarExtraStyle(.window)
+
+        Window("Project", id: "project") {
+            if let draft = model.draft {
+                ProjectEditor(model: model, adding: draft.name.isEmpty, project: draft)
+                    .id(draft.id)
+                    .onDisappear { model.draft = nil }
+            }
+        }
+        .windowResizability(.contentSize)
+        .defaultLaunchBehavior(.suppressed)
+        .restorationBehavior(.disabled)
     }
 }

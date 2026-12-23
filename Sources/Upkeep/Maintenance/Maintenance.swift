@@ -49,19 +49,31 @@ enum Maintenance {
     }
 
     static func matchesSchedule(_ data: Data) -> Bool {
-        let expected: [String: Any] = [
-            "Label": label,
-            "RunAtLoad": true,
-            "ProgramArguments": [node.path, runner.path, "--scheduled"],
-            "StartCalendarInterval": [1, 4, 7, 10].map { ["Month": $0, "Day": 1, "Hour": 18, "Minute": 0] },
-        ]
+        // The scheduled runner compares the complete XML, including whitespace.
+        let intervals = [1, 4, 7, 10].map { month in
+            """
+            <dict>
+                <key>Month</key><integer>\(month)</integer><key>Day</key><integer>1</integer>
+                <key>Hour</key><integer>18</integer><key>Minute</key><integer>0</integer>
+              </dict>
+            """
+        }.joined(separator: "\n")
+        let arguments = [node.path, runner.path, "--scheduled"].map { value in
+            let escaped = value.replacing("&", with: "&amp;").replacing("<", with: "&lt;")
+            return "<string>\(escaped)</string>"
+        }.joined()
+        let expected = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+            <plist version="1.0"><dict>
+              <key>Label</key><string>\(label)</string>
+              <key>ProgramArguments</key><array>\(arguments)</array>
+              <key>RunAtLoad</key><true/>
+              <key>StartCalendarInterval</key><array>\(intervals)</array>
+            </dict></plist>\n
+            """
 
-        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? NSDictionary
-        else {
-            return false
-        }
-
-        return plist.isEqual(to: expected)
+        return data.elementsEqual(expected.utf8)
     }
 
     static func loadedState(_ output: String) -> Schedule {
@@ -123,14 +135,45 @@ enum Maintenance {
         return child
     }
 
-    // Drain the pipe while launchctl runs so a full buffer can’t block its exit.
     private static func readOutput(_ file: FileHandle) async -> String {
         await withCheckedContinuation { continuation in
             DispatchQueue.global(qos: .utility).async {
-                let data = (try? file.readToEnd()) ?? Data()
-                continuation.resume(returning: String(decoding: data, as: UTF8.self))
+                var data = Data()
+                let limit = 1_048_576
+
+                do {
+                    while let chunk = try file.read(upToCount: 8192), !chunk.isEmpty {
+                        if data.count <= limit { data.append(chunk) }
+                    }
+                } catch {
+                    try? file.close()
+                    data.removeAll()
+                }
+
+                continuation.resume(returning: data.count <= limit ? String(decoding: data, as: UTF8.self) : "")
             }
         }
+    }
+
+    // The runner can keep writing after Upkeep quits. A pipe would lose its reader.
+    private static func dryRunOutput() -> FileHandle? {
+        guard let file = tmpfile() else { return nil }
+        defer { fclose(file) }
+
+        let descriptor = dup(fileno(file))
+
+        guard descriptor >= 0 else { return nil }
+
+        return FileHandle(fileDescriptor: descriptor, closeOnDealloc: true)
+    }
+
+    private static func firstLine(of output: FileHandle) -> String {
+        var bytes = [UInt8](repeating: 0, count: 4097)
+        let count = pread(output.fileDescriptor, &bytes, bytes.count, 0)
+
+        guard count > 0, let end = bytes.prefix(count).firstIndex(of: 10) else { return "" }
+
+        return String(decoding: bytes[..<end], as: UTF8.self)
     }
 
     private static func run(_ process: Process, timeout: TimeInterval? = nil) async throws -> Int32 {
@@ -143,6 +186,7 @@ enum Maintenance {
                 try process.run()
             } catch {
                 process.terminationHandler = nil
+
                 continuation.resume(throwing: error)
                 return
             }
@@ -155,24 +199,44 @@ enum Maintenance {
         }
     }
 
-    @concurrent static func runDryCheck() async -> String {
+    static func trialID(from line: String, started: Date, finished: Date) -> String? {
+        let prefix = reports.path + "/"
+
+        guard line.hasPrefix(prefix) else { return nil }
+
+        let id = String(line.dropFirst(prefix.count))
+
+        guard id.wholeMatch(of: /trial-[0-9]{13}/) != nil, let milliseconds = Int64(id.dropFirst(6)),
+            milliseconds >= Int64(started.timeIntervalSince1970 * 1000),
+            milliseconds <= Int64(finished.timeIntervalSince1970 * 1000)
+        else { return nil }
+
+        return id
+    }
+
+    @concurrent static func runDryCheck() async -> DryRunResult {
         guard let binary = safeData(node, limit: 150_000_000),
             digest(binary) == "e4b5a3af0e05c75de2eae013904145f40fe7fc2a6e6f17510128bf45cca4e79b",
             await schedule() == .loaded
         else {
-            return "Upkeep couldn’t verify the runner. The dry run didn’t start."
+            return .notStarted
         }
 
+        guard let output = dryRunOutput() else { return .launchFailed }
+        defer { try? output.close() }
+
         let process = process(node, dryArguments)
+        process.standardOutput = output
+        let started = Date.now
 
         do {
-            if try await run(process) == 0 {
-                return "The dry run finished. Review the latest reports."
-            }
+            let status = try await run(process)
+            let finished = Date.now
+            let id = trialID(from: firstLine(of: output), started: started, finished: finished)
 
-            return "The dry run failed or another run holds the lock. Check the report dates and the setup."
+            return .finished(success: status == 0, trialID: id)
         } catch {
-            return "Upkeep couldn’t start the maintenance runner."
+            return .launchFailed
         }
     }
 }
