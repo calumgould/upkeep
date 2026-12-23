@@ -1,0 +1,223 @@
+import Foundation
+import Testing
+@testable import Upkeep
+
+private func report(_ fields: String) throws -> Report {
+    try JSONDecoder().decode(Report.self, from: Data("{\"repo\":\"chessy\",\(fields)}".utf8))
+}
+
+@Test func proposalFailureTakesPriorityOverDryRunReview() throws {
+    let result = try report(
+        #"""
+        "live": false, "outcome": "would open PR",
+        "changes": [{"name":"react-router","current":"8.4.0","latest":"8.5.5","major":false}],
+        "baseline": {"checks":{"passed":["test"],"failed":[],"tests":{"passed":27,"total":27}}},
+        "updated": {"checks":{"passed":["lint"],"failed":["test"]}}
+        """#
+    )
+
+    #expect(result.status == .failed)
+    #expect(result.summary == "1 update  ·  Tests failed")
+    #expect(result.baseline?.checks.tests?.passed == 27)
+    #expect(result.updated?.checks.tests == nil)
+    #expect(result.changes?.first?.latest == "8.5.5")
+}
+
+@Test func mapsPartialRunnerOutcomes() throws {
+    for (outcome, live, expected) in [
+        ("would open PR", false, Status.invalid), ("would push", false, .invalid),
+        ("opened PR", true, .invalid), ("pushed; check deployment", true, .deployment),
+        ("waiting for prerequisites", true, .waiting), ("blocked", false, .blocked),
+        ("updates deferred", false, .invalid), ("up to date", true, .invalid),
+        ("pushed", false, .unknown), ("not recognised", true, .unknown),
+    ] {
+        let result = try report("\"live\":\(live),\"outcome\":\"\(outcome)\"")
+        #expect(result.status == expected)
+    }
+}
+
+private let update = #"{"name":"lint","current":"1","latest":"2","major":true}"#
+private let baseline = #"{"checks":{"passed":["test"],"failed":[],"tests":{"passed":27,"total":27}}}"#
+private let proposal = #"""
+    "dependenciesChecked":12,"changes":[\#(update)],"deferred":[],"baseline":\#(baseline),"updated":\#(baseline),
+    "unresolved":[],"refresh":[]
+    """#
+private let publication = #"""
+    "live":true,"sha":"\#(String(repeating: "a", count: 40))"
+    """#
+
+@Test func checksEvidenceForCompletedReports() throws {
+    let unchanged = #"""
+        "live":false,"dependenciesChecked":12,"changes":[],"baseline":\#(baseline),"unresolved":[]
+        """#
+
+    #expect(try report(#"\#(unchanged),"deferred":[],"outcome":"up to date""#).status == .current)
+    #expect(try report(#"\#(unchanged),"deferred":[\#(update)],"outcome":"updates deferred""#).status == .deferred)
+    #expect(try report(#"\#(unchanged),"deferred":[],"outcome":"would push""#).status == .invalid)
+    #expect(try report(#"\#(proposal),"live":false,"outcome":"would push","reasons":[]"#).status == .ready)
+    #expect(
+        try report(#"\#(proposal),"live":false,"outcome":"would open PR","reasons":["Review"]"#).status == .review
+    )
+}
+
+@Test func rejectsMissingAndContradictoryTestCounts() throws {
+    let current = #"""
+        "live":false,"dependenciesChecked":12,"changes":[],"deferred":[],"unresolved":[],"outcome":"up to date"
+        """#
+    let checks = #"""
+        "baseline":{"checks":{"passed":["test"],"failed":[]}}
+        """#
+    let noSuite = checks.replacing("test", with: "check")
+
+    #expect(try report(#"\#(current),\#(checks)"#).status == .invalid)
+    #expect(try report(#"\#(current),\#(noSuite)"#).status == .current)
+
+    let ready = #"\#(proposal),"live":false,"outcome":"would push","reasons":[]"#
+
+    for counts in [#""total":26"#, #""total":27,"skipped":1"#] {
+        let inconsistent = ready.replacing(#""total":27"#, with: counts)
+
+        #expect(try report(inconsistent).status == .invalid)
+    }
+}
+
+@Test func missingOrConflictingSecurityResultsCannotGiveTheAllClear() throws {
+    let current = #"""
+        "live":false,"dependenciesChecked":12,"changes":[],"deferred":[],"baseline":\#(baseline),"outcome":"up to date"
+        """#
+    let ready = #"\#(proposal),"live":false,"outcome":"would push","reasons":[]"#
+    let critical = #"""
+        "unresolved":[{"name":"example","severity":"critical","id":1,"versions":["1.0.0"]}]
+        """#
+
+    #expect(try report(current).status == .invalid)
+    #expect(try report(ready.replacing(#""unresolved":[],"#, with: "")).status == .unknown)
+    #expect(try report(ready.replacing(#""unresolved":[]"#, with: critical)).status == .invalid)
+    #expect(try report(ready.replacing(#""refresh":[]"#, with: #""refresh":["example"]"#)).status == .invalid)
+}
+
+@Test func pushedNeedsDeploymentConfirmation() throws {
+    let fields = #"\#(publication),\#(proposal),"outcome":"pushed","reasons":[]"#
+    let interrupted = try report(fields)
+
+    #expect(interrupted.status == .deployment)
+    #expect(interrupted.status.isProblem)
+    #expect(try report(#"\#(fields),"deployment":"No release expected""#).status == .pushed)
+}
+
+@Test func countsCreatedPullRequestEvenWhenChecksFailed() throws {
+    let fields = #"""
+        \#(publication),\#(proposal),"outcome":"opened PR","reasons":["Review"],
+        "url":"https://github.com/calumgould/chessy/pull/34"
+        """#
+    let failed = try report(fields.replacing(#""failed":[]"#, with: #""failed":["lint"]"#))
+    let project = try #require(Project.all.first { $0.id == failed.repo })
+    let row = ResultRow(project: project, status: failed.status, report: failed)
+    let batch = Batch(id: "2026-Q4", date: .now, live: true, rows: [row])
+
+    #expect(try report(fields).status == .pullRequest)
+    #expect(failed.status == .failed)
+    #expect(batch.summary == "1 issue · 1 PR created")
+}
+
+@Test func onlyOffersCanonicalPublishedLinks() throws {
+    let sha = String(repeating: "a", count: 40)
+    let prefix = "https://github.com/calumgould/chessy/"
+    let result = try report(
+        #"""
+        "live":true,"outcome":"opened PR","url":"\#(prefix)pull/34","sha":"\#(sha)"
+        """#
+    )
+
+    #expect(result.pullRequestURL?.absoluteString == prefix + "pull/34")
+    #expect(result.commitURL?.absoluteString == prefix + "commit/" + sha)
+
+    for invalid in [
+        "https://github.com@other.test/calumgould/chessy/pull/34", "file:///tmp/x",
+        prefix + "pull/0", prefix + "pull/4?url=x", prefix + "pull/8/../4",
+        "https://github.com/calumgould/invoice-app/pull/4",
+    ] {
+        let bad = try report(
+            #"""
+            "live":true,"outcome":"opened PR","url":"\#(invalid)","sha":"\#(sha)/../"
+            """#
+        )
+
+        #expect(bad.pullRequestURL == nil)
+        #expect(bad.commitURL == nil)
+    }
+
+    let dry = try report(
+        #"""
+        "live":false,"outcome":"would open PR","url":"\#(prefix)pull/34","sha":"\#(sha)"
+        """#
+    )
+
+    #expect(dry.pullRequestURL == nil)
+    #expect(dry.commitURL == nil)
+}
+
+@Test func readsMixedHistoryWithoutHidingLiveProblems() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+    let live = root.appending(path: "2026-Q4")
+    let trial = root.appending(path: "trial-1797969609390")
+
+    #expect(!History.read(at: root).unavailable)
+    try manager.createDirectory(at: live, withIntermediateDirectories: true)
+    defer { try? manager.removeItem(at: root) }
+    try manager.createDirectory(at: trial, withIntermediateDirectories: true)
+    try manager.createDirectory(at: root.appending(path: "2026-Q5"), withIntermediateDirectories: false)
+    try manager.createSymbolicLink(at: root.appending(path: "2026-Q3"), withDestinationURL: live)
+
+    try Data(
+        #"{"repo":"chessy","live":true,"quarter":"2026-Q4","outcome":"blocked","failure":"PR assignment failed"}"#
+            .utf8
+    )
+    .write(to: live.appending(path: "chessy.json"))
+    try Data().write(to: live.appending(path: "chessy.claimed"))
+    try Data().write(to: live.appending(path: "invoice-app.claimed"))
+    try manager.setAttributes(
+        [.modificationDate: Date(timeIntervalSince1970: 1791000000)],
+        ofItemAtPath: live.path
+    )
+
+    let file = trial.appending(path: "canasta-stats.json")
+    try Data(#"{"repo":"canasta-stats","live":false,"outcome":"running"}"#.utf8).write(to: file)
+    try Data("{".utf8).write(to: trial.appending(path: "calumgould.com.json"))
+    try manager.createSymbolicLink(at: trial.appending(path: "chessy.json"), withDestinationURL: file)
+    try Data(#"{"repo":"wrong","live":false,"outcome":"up to date"}"#.utf8)
+        .write(to: trial.appending(path: "invoice-app.json"))
+
+    let history = History.read(at: root)
+    #expect(history.runs.map(\.id) == [trial.lastPathComponent, "2026-Q4"])
+    #expect(history.latest?.rows.first { $0.id == "canasta-stats" }?.status == .running)
+    #expect(history.latest?.rows.filter { $0.status == .invalid }.count == 3)
+    let blocked = try #require(history.liveAlert?.rows.first { $0.id == "chessy" })
+    #expect(blocked.status == .unknown)
+    #expect(blocked.summary.contains("Check GitHub"))
+    #expect(blocked.report?.failure == "PR assignment failed")
+    #expect(history.liveAlert?.rows.first { $0.id == "invoice-app" }?.status == .unknown)
+    #expect(history.liveAlert?.incomplete == true)
+
+    let later = History.read(at: root, now: Date.now.addingTimeInterval(7300))
+    #expect(later.latest?.rows.first { $0.id == "canasta-stats" }?.status == .stale)
+}
+
+@Test func rejectsOversizedCheckListsBeforeReview() throws {
+    let manager = FileManager.default
+    let root = manager.temporaryDirectory.resolvingSymlinksInPath().appending(path: UUID().uuidString)
+    let trial = root.appending(path: "trial-1797969609390")
+    try manager.createDirectory(at: trial, withIntermediateDirectories: true)
+    defer { try? manager.removeItem(at: root) }
+
+    let checks = (1...65).map { "\"check\($0)\"" }.joined(separator: ",")
+    let json = #"""
+        {"repo":"chessy","live":false,"outcome":"running","updated":{"checks":{"passed":[],"failed":[\#(checks)]}}}
+        """#
+    try Data(json.utf8).write(to: trial.appending(path: "chessy.json"))
+
+    let row = try #require(History.read(at: root).latest?.rows.first { $0.id == "chessy" })
+    #expect(row.status == .invalid)
+    #expect(row.report == nil)
+}

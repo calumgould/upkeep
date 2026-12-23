@@ -1,0 +1,86 @@
+import Foundation
+
+enum ReportText {
+    static func checkName(_ name: String) -> String {
+        switch name {
+        case "immutable install": "Install locked versions"
+        case "check": "Project checks"
+        case "spelling": "Spelling"
+        case "typecheck": "Type check"
+        case "lint": "Lint"
+        case "format:check": "Formatting"
+        case "test": "Tests"
+        case "test coverage": "Test coverage"
+        case "db:check": "Database check"
+        case "offline Expo compatibility": "Expo (offline)"
+        case "live Expo SDK 57 compatibility": "Expo SDK 57 (live)"
+        case "build": "Build"
+        default: name
+        }
+    }
+
+    static func deferral(_ reason: String) -> String {
+        switch reason {
+        case "Protected pin or platform dependency": "This is a protected version or a platform dependency."
+        case "A release in this group is under 24 hours old": "A release in this group is less than 24 hours old."
+        case "Already proposed in a recent quarter": "The runner proposed this update in a recent quarter."
+        default: reason
+        }
+    }
+
+    static func reviewReason(_ reason: String) -> String {
+        switch reason {
+        case "Update failed: test.":
+            return "The tests failed with the proposed changes."
+        case "Baseline failed: test.":
+            return "The baseline tests failed."
+        case "Update failed: check.":
+            return "The proposed changes failed the project checks."
+        case "The automated suite is missing, incomplete or changed.":
+            return "The automated tests are missing, incomplete or different."
+        case "Check the dependency or build warnings.":
+            return "Review the dependency or build warnings."
+        case "Check the affected flows on an iOS device.":
+            return "Test the affected features on an iOS device."
+        case "Check runtime behaviour beyond the local suite.":
+            return "Check app behaviour the local tests don’t cover."
+        case "Check the affected development tools outside the automated suite.":
+            return "Check the affected development tools outside the automated tests."
+        case "Check breaking changes outside the tested lint and formatting tools.":
+            return "Check for breaking changes outside the tested lint and formatting tools."
+        case "Independent review flagged coverage.":
+            return "The independent review raised a concern about test coverage."
+        case "Independent review flagged compatibility.":
+            return "The independent review raised a compatibility concern."
+        case "Independent review flagged security.":
+            return "The independent review raised a security concern."
+        case "Independent review flagged validation.":
+            return "The independent review raised a concern about the checks."
+        case "Independent review flagged uncertain.":
+            return "The independent review was inconclusive."
+        default: break
+        }
+
+        if let match = reason.wholeMatch(of: /(Baseline|Update) failed: (.+)\./) {
+            let stage = match.1 == "Baseline" ? "Baseline" : "Proposal"
+            let checks = match.2.components(separatedBy: ", ").map(checkName)
+            return "\(stage) checks failed: \(checks.joined(separator: ", "))."
+        }
+
+        if let match = reason.wholeMatch(of: /Check the security refresh for these transitive packages: (.+)\./) {
+            return "Check the attempted security updates for these indirect dependencies: \(match.1)."
+        }
+
+        let findings = /([0-9]+) high, critical, new or directly affected security findings need review\./
+
+        if let match = reason.wholeMatch(of: findings) {
+            let noun = match.1 == "1" ? "finding" : "findings"
+            return """
+                Review \(match.1) security \(noun). Each is new, rated high or critical, \
+                or directly affected by the changes.
+                """
+        }
+
+        return reason
+    }
+}
