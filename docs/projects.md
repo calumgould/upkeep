@@ -12,6 +12,8 @@ Upkeep supports active, non-fork repositories that your personal GitHub account 
 
 Previews use GitHub, not your checkout. Click the local path on the project screen to open it in Finder. The editor shortcut opens your checkout.
 
+When you add a local folder to a new project, Upkeep looks for an app icon before it tries a logo. It checks common locations such as `assets/icon.png` and `apps/web/public/icon.svg`. If you choose or remove a logo, Upkeep keeps your choice even if you change folders.
+
 **Choose Logo…** accepts PNG, JPEG and static SVG files up to 4 MB and 4,096 pixels per side. Upkeep saves a PNG thumbnail up to 128 pixels per side in your profile. An SVG with light and dark colours keeps one version.
 
 ## Project types

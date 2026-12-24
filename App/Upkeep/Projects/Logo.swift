@@ -2,13 +2,42 @@ import AppKit
 import UniformTypeIdentifiers
 
 enum Logo {
-    static func load(_ url: URL) throws -> Data {
+    private static let extensions = ["png", "svg", "jpg", "jpeg"]
+
+    @concurrent static func detect(in folder: URL) async -> Data? {
+        let paths = [
+            "assets", "assets/images", "public", "src/assets", "app", "src/app", "public/images",
+            "apps/web/public", "apps/web/app", "apps/web/src/app",
+            "apps/mobile/assets", "apps/mobile/assets/images",
+            "web/public", "mobile/assets", "mobile/assets/images",
+        ]
+        let directories = [folder] + paths.map { folder.appending(path: $0, directoryHint: .isDirectory) }
+        let available = directories.filter { (try? LocalFile.directory($0)) != nil }
+
+        for name in ["icon", "app-icon", "appicon", "apple-touch-icon", "favicon", "logo"] {
+            for directory in available {
+                for ext in extensions {
+                    guard !Task.isCancelled else { return nil }
+
+                    let file = directory.appending(path: "\(name).\(ext)", directoryHint: .notDirectory)
+
+                    if let logo = try? load(file, automatic: true) { return logo }
+                }
+            }
+        }
+
+        return nil
+    }
+
+    static func load(_ url: URL, automatic: Bool = false) throws -> Data {
         let ext = url.pathExtension.lowercased()
 
-        guard ["png", "jpg", "jpeg", "svg"].contains(ext), let data = try? LocalFile.read(url, limit: 4_000_000)
+        guard extensions.contains(ext), let data = try? LocalFile.read(url, limit: 4_000_000)
         else { throw ProjectError.logo }
 
-        let image = try ext == "svg" ? svgThumbnail(data) : thumbnail(data, type: ext == "png" ? .png : .jpeg)
+        let image =
+            try ext == "svg"
+            ? svgThumbnail(data, automatic: automatic) : thumbnail(data, type: ext == "png" ? .png : .jpeg)
         let bitmap = NSBitmapImageRep(cgImage: image)
 
         guard let png = bitmap.representation(using: .png, properties: [:]), validPNG(png) else {
@@ -34,8 +63,14 @@ enum Logo {
         return image
     }
 
-    private static func svgThumbnail(_ data: Data) throws -> CGImage {
+    private static func hasExternalReferences(_ text: String) -> Bool {
+        text.contains(/(?i)xml-stylesheet|xml:base|@import|&#|\\/)
+            || text.contains(/(?i)(?:href|src)\s*=\s*["'](?!#)|url\((?!\s*["']?#)/)
+    }
+
+    private static func svgThumbnail(_ data: Data, automatic: Bool) throws -> CGImage {
         guard let text = String(data: data, encoding: .utf8), !text.contains("\0"), !text.contains("<!DOCTYPE"),
+            !automatic || !hasExternalReferences(text),
             let type = NSImageRep.class(for: data), type === NSImageRep.class(forType: UTType.svg.identifier),
             let vector = NSImage(data: data)?.representations.first,
             (1...4096).contains(vector.size.width), (1...4096).contains(vector.size.height)

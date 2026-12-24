@@ -23,6 +23,58 @@ private func logoBitmap(_ color: NSColor) throws -> NSBitmapImageRep {
     return bitmap
 }
 
+@Test func detectsAppIconsBeforeLogosAndSkipsInvalidImages() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let image = try #require(logoBitmap(.red).representation(using: .png, properties: [:]))
+    let logo = root.appending(path: "logo.png")
+    try image.write(to: logo)
+
+    let web = root.appending(path: "apps/web/public")
+    try FileManager.default.createDirectory(at: web, withIntermediateDirectories: true)
+    let icon = web.appending(path: "icon.svg")
+    let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">
+          <defs><linearGradient id="tile"><stop stop-color="red"/></linearGradient></defs>
+          <rect width="10" height="10" fill="url(#tile)"/>
+        </svg>
+        """
+    try Data("bad".utf8).write(to: root.appending(path: "icon.png"))
+
+    for reference in ["#tile", "'#tile'", " #tile "] {
+        let local = svg.replacingOccurrences(of: "#tile", with: reference)
+        try Data(local.utf8).write(to: icon)
+        let expectedIcon = try Logo.load(icon)
+        #expect(await Logo.detect(in: root) == expectedIcon)
+    }
+
+    let external = svg.replacingOccurrences(of: "#tile", with: "'https://example.invalid/image.svg#tile'")
+    try Data(external.utf8).write(to: icon)
+
+    let expectedLogo = try Logo.load(logo)
+    #expect(await Logo.detect(in: root) == expectedLogo)
+}
+
+@Test func detectsExpoIconsWithoutFollowingLinksOrSearchingOtherFolders() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let manager = FileManager.default
+    let build = root.appending(path: "build")
+    try manager.createDirectory(at: build, withIntermediateDirectories: false)
+    let image = try #require(logoBitmap(.red).representation(using: .png, properties: [:]))
+    try image.write(to: build.appending(path: "icon.png"))
+    try image.write(to: root.appending(path: "splash.png"))
+    try manager.createSymbolicLink(at: root.appending(path: "public"), withDestinationURL: build)
+
+    #expect(await Logo.detect(in: root) == nil)
+
+    let assets = root.appending(path: "assets")
+    try manager.createDirectory(at: assets, withIntermediateDirectories: false)
+    try image.write(to: assets.appending(path: "icon.png"))
+
+    #expect(await Logo.detect(in: root) != nil)
+}
+
 @Test func importsStaticImagesAsSmallPNGs() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }

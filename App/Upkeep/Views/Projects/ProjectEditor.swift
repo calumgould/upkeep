@@ -26,6 +26,8 @@ struct ProjectEditor: View {
     @State private var error: String?
     @State private var presetChosen = false
     @State private var folderToDetect: URL?
+    @State private var logoFolder: URL?
+    @State private var logoChosen = false
     @State private var choosingFolder = false
     @State private var choosingLogo = false
     @State private var confirmingRemoval = false
@@ -45,6 +47,11 @@ struct ProjectEditor: View {
                                     adding: adding,
                                     presetChosen: presetChosen
                                 )
+
+                                if adding && !logoChosen {
+                                    project.logo = nil
+                                    logoFolder = $0
+                                }
                             }
                         }
                         .fileDialogImportsUnresolvedAliases(true)
@@ -68,7 +75,7 @@ struct ProjectEditor: View {
                 ProjectIcon(project: project)
                 Button(project.logo == nil ? "Choose Logo…" : "Replace Logo…") { choosingLogo = true }
                     .fileImporter(isPresented: $choosingLogo, allowedContentTypes: [.png, .jpeg, .svg]) { result in
-                        useSelection(result) { project.logo = try Logo.load($0) }
+                        useSelection(result) { chooseLogo(try Logo.load($0)) }
                     }
                     .fileDialogImportsUnresolvedAliases(true)
                     .fileDialogConfirmationLabel("Choose Logo")
@@ -76,10 +83,22 @@ struct ProjectEditor: View {
 
                 if project.logo != nil {
                     Button("Remove Logo") {
-                        project.logo = nil
+                        chooseLogo(nil)
                         error = nil
                     }
                 }
+            }
+            .task(id: logoFolder) {
+                guard let folder = logoFolder else { return }
+
+                let scoped = folder.startAccessingSecurityScopedResource()
+                defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                let suggestion = await Logo.detect(in: folder)
+
+                guard !Task.isCancelled, logoFolder == folder else { return }
+
+                project.logo = suggestion
+                logoFolder = nil
             }
 
             if let preset = project.preset, preset != .local {
@@ -111,7 +130,7 @@ struct ProjectEditor: View {
                 Button(adding ? "Add Project" : "Save") { commit { try model.save(project) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(
-                        folderToDetect != nil || !project.hasSource
+                        folderToDetect != nil || logoFolder != nil || !project.hasSource
                             || project.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
             }
@@ -125,6 +144,12 @@ struct ProjectEditor: View {
         } message: {
             Text("This also removes your notes. Your files and reports won’t change.")
         }
+    }
+
+    private func chooseLogo(_ logo: Data?) {
+        project.logo = logo
+        logoChosen = true
+        logoFolder = nil
     }
 
     private func useSelection(_ result: Result<URL, Error>, apply: (URL) throws -> Void) {
