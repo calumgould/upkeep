@@ -18,5 +18,4 @@ enum Typography {
     static let repository = Font.body.weight(.medium)
 
     @MainActor static let report = NSFont.systemFont(ofSize: 13)
-    @MainActor static let diff = NSFont.monospacedSystemFont(ofSize: 12, weight: .regular)
 }

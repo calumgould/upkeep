@@ -6,34 +6,53 @@ struct MaintenanceReportView: View {
     let report: ReportSummary
     @Binding var path: [Page]
     @State private var details: ReportDetails?
-    @State private var showingChanges = false
-    @State private var copyStatus: String?
+    @State private var actionStatus: String?
     @State private var error: String?
 
     var body: some View {
         PanelHeader(path: $path) {
-            if let details, let diff = details.diff {
-                IconButton(
-                    title: showingChanges ? "View Report" : "View Changes",
-                    symbol: showingChanges ? "doc.text" : "plusminus"
-                ) {
-                    showingChanges.toggle()
-                    copyStatus = nil
-                }
+            IconButton(title: "Open in Editor", symbol: "arrow.up.right.square") {
+                guard let details else { return }
 
-                Menu("Copy", systemImage: "doc.on.doc") {
-                    Button("Copy Report") { copy(details.markdown, name: "Report") }
-                    Button("Copy Diff") { copy(diff, name: "Diff") }
-                }
-                .menuStyle(.button)
-                .menuIndicator(.hidden)
-                .panelIcon("Copy")
-            } else {
-                IconButton(title: "Copy Report", symbol: "doc.on.doc") {
-                    if let details { copy(details.markdown, name: "Report") }
-                }
-                .disabled(details == nil)
+                Task { actionStatus = await model.openInEditor(details) }
             }
+            .disabled(details == nil || !model.canStart)
+
+            Menu {
+                if let details {
+                    Button("Show in Finder", systemImage: "folder") {
+                        guard let profile = model.profile,
+                            let file = details.savedFile(.report, in: profile)
+                        else {
+                            actionStatus = "The saved file is unavailable."
+                            return
+                        }
+
+                        actionStatus = nil
+                        NSWorkspace.shared.activateFileViewerSelecting([file])
+                    }
+
+                    Divider()
+
+                    Button("Copy Report") { copy(details.markdown, name: "Report") }
+                    if let diff = details.diff {
+                        Button("Copy Diff") { copy(diff, name: "Diff") }
+                    }
+                }
+            } label: {
+                Label("Actions", systemImage: "ellipsis")
+                    .labelStyle(.iconOnly)
+                    .frame(width: Dimens.Control.minimumHeight, height: Dimens.Control.minimumHeight)
+                    .contentShape(Circle())
+            }
+            .menuStyle(.button)
+            .menuIndicator(.hidden)
+            .buttonStyle(.plain)
+            .controlSize(.large)
+            .glassEffect(.regular.interactive(), in: .circle)
+            .frame(width: Dimens.Control.iconButton, height: Dimens.Control.iconButton)
+            .help("Actions")
+            .disabled(details == nil)
         }
 
         VStack(alignment: .leading, spacing: Dimens.Spacing.related) {
@@ -49,12 +68,10 @@ struct MaintenanceReportView: View {
         .textSelection(.enabled)
 
         if let details {
-            let changes = showingChanges ? details.diff : nil
-            ReportTextView(text: changes ?? details.markdown, monospaced: changes != nil)
-                .id(showingChanges)
+            ReportTextView(text: details.markdown)
 
-            if let copyStatus {
-                Text(copyStatus).font(Typography.detail)
+            if let actionStatus {
+                Text(actionStatus).font(Typography.detail).fixedSize(horizontal: false, vertical: true)
             }
         } else if let error {
             Text(verbatim: error).fixedSize(horizontal: false, vertical: true)
@@ -72,7 +89,7 @@ struct MaintenanceReportView: View {
         let copied = pasteboard.setString(text, forType: .string)
 
         let message = copied ? "\(name) copied." : "Couldn’t copy the \(name.lowercased()). Try again."
-        copyStatus = message
+        actionStatus = message
         AccessibilityNotification.Announcement(message).post()
     }
 
@@ -90,7 +107,6 @@ struct MaintenanceReportView: View {
 
 private struct ReportTextView: NSViewRepresentable {
     let text: String
-    let monospaced: Bool
 
     func makeNSView(context: Context) -> NSScrollView {
         let scroll = NSTextView.scrollableTextView()
@@ -101,7 +117,7 @@ private struct ReportTextView: NSViewRepresentable {
             view.isRichText = false
             view.isAutomaticLinkDetectionEnabled = false
             view.textContainerInset = NSSize(width: Dimens.Spacing.textInset, height: Dimens.Spacing.small)
-            view.font = monospaced ? Typography.diff : Typography.report
+            view.font = Typography.report
             view.string = text
         }
 

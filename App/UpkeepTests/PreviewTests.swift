@@ -214,6 +214,47 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     #expect(model.statusIssue == nil && model.reports.first?.outcome == .blocked)
 }
 
+@Test func editorOpensTheReportWithItsOptionalDiffAndRejectsLinks() throws {
+    let manager = FileManager.default
+    let root = try temporaryFolder()
+    defer { try? manager.removeItem(at: root) }
+    let profile = try Profile.create(at: root.appending(path: "Profile"))
+    let preview = try JSONDecoder().decode(ReportDetails.self, from: Data(details.utf8))
+    let archivedJSON = details.replacing("preview", with: "archived")
+    let archived = try JSONDecoder().decode(ReportDetails.self, from: Data(archivedJSON.utf8))
+
+    let folder = profile.reports.appending(path: "preview-\(reportID)")
+    let archive = profile.reports.appending(path: "maintenance-\(reportID)")
+    try manager.createDirectory(at: folder, withIntermediateDirectories: false)
+    try manager.createDirectory(at: archive, withIntermediateDirectories: false)
+    let markdown = folder.appending(path: "report.md")
+    let diff = folder.appending(path: "change.diff")
+    let archivedDiff = archive.appending(path: "change.diff")
+    try Data().write(to: markdown)
+    try Data().write(to: diff)
+    try Data().write(to: archivedDiff)
+
+    let reportOnly = ReportDetails(report: preview.report, markdown: preview.markdown, diff: nil)
+    #expect(reportOnly.filesForEditor(in: profile) == [markdown])
+    #expect(preview.filesForEditor(in: profile) == [markdown, diff])
+    #expect(archived.filesForEditor(in: profile) == nil)
+
+    let archivedReport = archive.appending(path: "report.md")
+    try Data().write(to: archivedReport)
+    #expect(archived.filesForEditor(in: profile) == [archivedReport, archivedDiff])
+
+    try manager.removeItem(at: diff)
+    #expect(preview.filesForEditor(in: profile) == nil)
+
+    try manager.createSymbolicLink(at: diff, withDestinationURL: markdown)
+    #expect(preview.filesForEditor(in: profile) == nil)
+
+    try manager.removeItem(at: diff)
+    let bookmark = try markdown.bookmarkData(options: .suitableForBookmarkFile)
+    try URL.writeBookmarkData(bookmark, to: diff)
+    #expect(preview.filesForEditor(in: profile) == nil)
+}
+
 @Test func serviceRejectsAmbiguousOrMismatchedReports() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }

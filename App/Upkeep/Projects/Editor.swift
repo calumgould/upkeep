@@ -52,18 +52,22 @@ struct Editor: Codable, Equatable {
     }
 
     @MainActor func open(_ folder: URL) async -> Bool {
+        guard !path.hasPrefix(folder.path + "/"), Project.directory(at: folder.path) != nil else { return false }
+
+        return await openItems([folder])
+    }
+
+    @MainActor fileprivate func openItems(_ items: [URL]) async -> Bool {
         let app = URL(filePath: path, directoryHint: .isDirectory)
 
-        guard Self.application(at: app) == self, !path.hasPrefix(folder.path + "/"),
-            Project.directory(at: folder.path) != nil
-        else { return false }
+        guard Self.application(at: app) == self else { return false }
 
         let configuration = NSWorkspace.OpenConfiguration()
         configuration.promptsUserIfNeeded = false
         configuration.allowsRunningApplicationSubstitution = false
 
         do {
-            try await NSWorkspace.shared.open([folder], withApplicationAt: app, configuration: configuration)
+            try await NSWorkspace.shared.open(items, withApplicationAt: app, configuration: configuration)
             return true
         } catch {
             return false
@@ -84,20 +88,7 @@ extension Dashboard {
             return
         }
 
-        if let editor = preferences?.editor, needsEditorApproval {
-            NSApp.activate()
-            let alert = NSAlert()
-            alert.messageText = "Use this editor for your projects?"
-            alert.informativeText = editor.path
-            alert.addButton(withTitle: "Use Editor")
-            alert.addButton(withTitle: "Cancel")
-
-            guard alert.runModal() == .alertFirstButtonReturn else { return }
-
-            remember(editor)
-
-            guard !needsEditorApproval else { return }
-        }
+        guard confirmEditor() else { return }
 
         let preferred = await Editor.preferred(for: folder, override: preferences?.editor)
 
@@ -113,6 +104,50 @@ extension Dashboard {
         }
 
         remember(editor)
+    }
+
+    func openInEditor(_ details: ReportDetails) async -> String? {
+        guard canStart, let profile else { return "Upkeep can’t open the report right now." }
+
+        choosingEditor = true
+        editorError = nil
+        defer { choosingEditor = false }
+
+        guard confirmEditor() else { return editorError }
+
+        guard let files = details.filesForEditor(in: profile) else {
+            return "A saved file is unavailable."
+        }
+
+        if let editor = preferences?.editor {
+            guard await editor.openItems(files) else {
+                return "Upkeep couldn’t open the report. Choose another editor in Settings."
+            }
+        } else {
+            for file in files {
+                guard NSWorkspace.shared.open(file) else {
+                    return "Upkeep couldn’t open \(file.lastPathComponent). Choose an editor in Settings."
+                }
+            }
+        }
+
+        return nil
+    }
+
+    private func confirmEditor() -> Bool {
+        guard let editor = preferences?.editor, needsEditorApproval else { return true }
+
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Use this editor for projects and reports?"
+        alert.informativeText = editor.path
+        alert.addButton(withTitle: "Use Editor")
+        alert.addButton(withTitle: "Cancel")
+
+        guard alert.runModal() == .alertFirstButtonReturn else { return false }
+
+        remember(editor)
+        return !needsEditorApproval
     }
 
     func chooseEditor() async {

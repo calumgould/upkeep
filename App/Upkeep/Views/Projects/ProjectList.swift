@@ -6,7 +6,8 @@ struct ProjectList: View {
 
     var body: some View {
         let list = RowList(items: model.projects) { project in
-            let summary = model.latest(for: project)?.title ?? project.preset?.title ?? "Local folder"
+            let latest = model.latest(for: project)
+            let summary = latest?.title ?? project.preset?.title ?? "Local folder"
 
             Button {
                 path.append(.project(project))
@@ -16,8 +17,14 @@ struct ProjectList: View {
 
                     VStack(alignment: .leading, spacing: Dimens.Spacing.compact) {
                         Text(project.name).font(Typography.projectName)
-                        Text(summary)
-                            .font(Typography.projectSummary).foregroundStyle(.secondary)
+                        HStack(spacing: Dimens.Spacing.compact) {
+                            if latest?.hasProposedChanges == true {
+                                Image(systemName: "plusminus.circle.fill").foregroundStyle(.tint)
+                                    .accessibilityHidden(true)
+                            }
+                            Text(summary).foregroundStyle(.secondary)
+                        }
+                        .font(Typography.projectSummary)
                     }
                     .lineLimit(1)
 

@@ -9,9 +9,13 @@ Upkeep is a Mac menu bar app for previewing dependency updates. Choose a GitHub 
 1. Open Upkeep from the menu bar. Upkeep creates your profile on first launch.
 2. Choose **Add Project…** (+) in the header and enter a name. Enter a repository name or choose **Browse…**. Select **React app** or **React Native (Expo)**. You don’t need a local folder for previews.
 3. Select the project and choose **Preview Updates…**. Check the GitHub account, repository, Pi provider, model, requested thinking level and prompt. If there’s no available default, choose **Choose Model…**.
-4. Choose **Start Preview**. In the report header, choose **View Changes** to inspect the diff. **History** (⌘Y) shows recent reports.
+4. Choose **Start Preview**. In the report header, choose **Open in Editor** to open `report.md` and, if available, `change.diff`. **History** (⌘Y) shows recent reports.
 
-When there’s a diff, open **Copy** in the report header and choose **Copy Report** for the complete report or **Copy Diff** for the patch. Both options work in either view. If there’s no diff, choose **Copy Report** directly. Check the contents for sensitive information before sharing them.
+If the latest preview proposed changes, choose **Changes to review** on the dashboard to reopen the report.
+
+Use **Actions** (…) to show the report in Finder, copy the report or copy the diff. Check for sensitive information before sharing.
+
+Upkeep opens reports and diffs in the editor you choose in **Settings**, or the macOS default for each file type if you haven’t chosen one.
 
 **Browse…** lists eligible repositories for your active GitHub account. If you own more than 2,000 repositories, enter the name without the owner or `.git` suffix.
 
