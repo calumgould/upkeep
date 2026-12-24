@@ -1,5 +1,13 @@
 import assert from 'node:assert/strict'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import {
+  mkdirSync,
+  mkdtempDisposableSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
@@ -7,7 +15,7 @@ import test from 'node:test'
 import { piSummary } from '#src/agents/pi'
 import { eligible, repositories } from '#src/integrations/github'
 import { checkProject, details, history, saveReport } from '#src/storage/reports'
-import { request, type Preview } from '#src/types/preview'
+import { request, validation, type Preview, type Validation } from '#src/types/preview'
 
 const preview: Preview = {
   action: 'preview',
@@ -33,6 +41,8 @@ test('only explicit previews of a named repository can start work', () => {
     { action: 'approve' },
     { action: 'trial' },
     { policy: 'automatic' },
+    { requiredChecks: { owner: preview.owner, repo: preview.repo, scripts: ['deploy'] } },
+    { scripts: ['deploy'] },
     { preset: 'local' },
     { preset: 'unknown' },
     { provider: '--model' },
@@ -190,6 +200,90 @@ test('a failed command can be repaired, but incomplete runs and host tools canno
   assert.throws(() => summary(stream(tool, reply)))
   assert.throws(() => summary(stream(tool, reply, { ...done, aborted: true })))
   assert.throws(() => summary(stream({ ...tool, toolName: 'bash' }, reply, done)))
+})
+
+test('failed validation keeps the diff, and summaries never infer success from text or a lone status', () => {
+  using folder = mkdtempDisposableSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  const profile = folder.path
+  mkdirSync(join(profile, 'reports'))
+  const failed: Validation = {
+    status: 'failed',
+    baseSHA: 'a'.repeat(40),
+    manager: 'npm',
+    install: 'passed',
+    checks: [{ name: 'test', status: 'failed' }],
+    reason: 'Check failed.',
+  }
+  const saved = saveReport(
+    { ...preview, profile },
+    'preview',
+    'Changes proposed',
+    'Pi: all passed',
+    '+new',
+    failed
+  )
+
+  assert.deepEqual(history(profile), [saved])
+  assert.equal(saved.validationStatus, 'failed')
+  assert.deepEqual(details(profile, saved.id), {
+    report: saved,
+    markdown: 'Pi: all passed',
+    diff: '+new',
+    validation: failed,
+  })
+
+  const path = join(profile, 'reports', `preview-${saved.id}`, 'report.json')
+  writeFileSync(path, JSON.stringify({ ...saved, validationStatus: 'passed' }))
+  assert.equal(history(profile)[0]?.validationStatus, undefined)
+})
+
+test('all validation results require distinct script names', () => {
+  const check = { name: 'test', status: 'passed' }
+
+  for (const status of ['failed', 'notValidated', 'passed']) {
+    const result = {
+      baseSHA: 'a'.repeat(40),
+      status,
+      manager: 'npm',
+      install: 'passed',
+      checks: [check, check],
+      reason: status === 'passed' ? undefined : 'A check failed.',
+    }
+
+    assert(!validation.safeParse(result).success)
+  }
+})
+
+test('details preserve older check names and verify the exact passing patch', () => {
+  using folder = mkdtempDisposableSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  const profile = folder.path
+  mkdirSync(join(profile, 'reports'))
+  const passed: Validation = {
+    baseSHA: 'a'.repeat(40),
+    status: 'passed',
+    manager: 'npm',
+    install: 'passed',
+    checks: [{ name: 'test:unit', status: 'passed' }],
+  }
+  const saved = saveReport(
+    { ...preview, profile },
+    'preview',
+    'Changes proposed',
+    'Checks passed.',
+    '+new\n',
+    passed
+  )
+  const root = join(profile, 'reports', `preview-${saved.id}`)
+
+  assert.deepEqual(details(profile, saved.id).validation, passed)
+  writeFileSync(join(root, 'change.diff'), '+old\n')
+
+  assert.deepEqual(history(profile), [saved])
+  assert.throws(() => details(profile, saved.id), /diff differs from the validated patch/)
+
+  writeFileSync(join(root, 'report.json'), JSON.stringify({ ...saved, validation: passed }))
+  assert.equal(history(profile)[0]?.validationStatus, undefined)
+  assert.equal(details(profile, saved.id).validation, undefined)
 })
 
 test('reports stay in the selected profile and old proposals have no approval controls', (t) => {

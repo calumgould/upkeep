@@ -1,11 +1,13 @@
 import { mkdtempDisposableSync } from 'node:fs'
 
 import runPi from '#src/agents/pi'
-import previewInContainer from '#src/integrations/container'
+import previewInContainer, { withWorkspace } from '#src/integrations/container'
 import { snapshot } from '#src/integrations/github'
 import { checkProject, saveReport } from '#src/storage/reports'
 import type { Preview } from '#src/types/preview'
 import { messageFor } from '#src/utils/errors'
+
+import { validateProposal, validationMarkdown } from './validation.ts'
 
 const run = (request: Preview) => {
   using scratch = mkdtempDisposableSync('/private/tmp/upkeep-')
@@ -16,7 +18,11 @@ const run = (request: Preview) => {
     runPi(request, scratch.path, name)
   )
 
-  return { sha, diff, ...response }
+  const validation = diff
+    ? validateProposal(sha, diff, (task) => withWorkspace(scratch.path, archive, task))
+    : undefined
+
+  return { sha, diff, validation, ...response }
 }
 
 const preview = (request: Preview) => {
@@ -39,13 +45,12 @@ const preview = (request: Preview) => {
   }
 
   try {
-    const { sha, diff, summary, thinkingLevel } = run(request)
-
+    const { sha, diff, summary, thinkingLevel, validation } = run(request)
     const title = diff ? 'Changes proposed' : 'No changes made'
+    const checks = validation ? `${validationMarkdown(validation)}\n\n` : ''
+    const markdown = `${heading}\n\nCommit: ${sha}\n${metadata(thinkingLevel)}\n\n${checks}## Pi summary\n\n${summary}\n`
 
-    const markdown = `${heading}\n\nCommit: ${sha}\n${metadata(thinkingLevel)}\n\n## Pi summary\n\n${summary}\n`
-
-    return saveReport(request, 'preview', title, markdown, diff)
+    return saveReport(request, 'preview', title, markdown, diff, validation)
   } catch (error) {
     const markdown = `${heading}\n\n${metadata()}\n\n## Preview failed\n\n${messageFor(error)}\n`
 

@@ -68,8 +68,11 @@ struct ReviewQueue: View {
                 HStack(spacing: Dimens.Spacing.row) {
                     Image(systemName: "plusminus.circle.fill")
                         .font(Typography.heading).foregroundStyle(.tint).accessibilityHidden(true)
-                    Text(verbatim: report.repo)
-                        .font(Typography.repository).lineLimit(1).truncationMode(.middle)
+                    VStack(alignment: .leading, spacing: Dimens.Spacing.tight) {
+                        Text(verbatim: report.repo)
+                            .font(Typography.repository).lineLimit(1).truncationMode(.middle)
+                        ValidationLabel(report: report)
+                    }
                     Spacer(minLength: 0)
                     Text(report.timestamp.formatted(date: .abbreviated, time: .shortened))
                         .font(Typography.detail).foregroundStyle(.secondary).fixedSize()

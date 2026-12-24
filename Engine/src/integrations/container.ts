@@ -6,22 +6,45 @@ import { messageFor, PreviewError } from '#src/utils/errors'
 export const containerCLI = '/usr/local/bin/container'
 export const image = 'node:26-bookworm'
 
+export interface Workspace {
+  name: string
+  git: (...args: string[]) => string
+  diff: () => string
+  apply: (patch: string) => void
+  execute: (...args: string[]) => number
+}
+
 // The archive goes over stdin. The container has no host mounts or credentials.
-const previewInContainer = <T>(scratch: string, archive: Buffer, task: (name: string) => T) => {
+export const withWorkspace = <T>(
+  scratch: string,
+  archive: Buffer,
+  task: (workspace: Workspace) => T,
+  mode: 'validation' | 'preview' = 'validation'
+) => {
   const name = `upkeep-${randomUUID()}`
 
-  const run = (args: string[], input?: Buffer) => {
+  const run = (args: string[], input?: Buffer, command = false) => {
     try {
       return execFileSync(containerCLI, args, {
         env: { HOME: scratch, PATH: '/usr/bin:/bin' },
         cwd: scratch,
         input,
-        stdio: ['pipe', 'pipe', 'pipe'],
+        stdio: 'pipe',
         encoding: 'utf8',
-        timeout: 90_000,
+        timeout: command ? 315_000 : 90_000,
+        killSignal: 'SIGKILL',
         maxBuffer: 4 * 1024 * 1024,
       })
-    } catch {
+    } catch (error) {
+      if (
+        command &&
+        error instanceof Error &&
+        (('status' in error && error.status === 124) ||
+          ('code' in error && error.code === 'ETIMEDOUT'))
+      ) {
+        throw new PreviewError('The command exceeded five minutes.')
+      }
+
       if (args[0] === 'image') {
         throw new PreviewError(
           `Check Apple Container. Run container system start and container image pull ${image}.`
@@ -36,8 +59,8 @@ const previewInContainer = <T>(scratch: string, archive: Buffer, task: (name: st
 
   const exec = ['exec', '-w', '/tmp/work', name]
 
-  const git = (...args: string[]) =>
-    run([...exec, 'git', '-c', 'core.hooksPath=/dev/null', ...args])
+  const gitCommand = ['git', '-c', 'core.hooksPath=/dev/null']
+  const git = (...args: string[]) => run([...exec, ...gitCommand, ...args])
 
   run(['image', 'inspect', image])
 
@@ -93,15 +116,23 @@ const previewInContainer = <T>(scratch: string, archive: Buffer, task: (name: st
 
     started = true
 
-    run([
-      'exec',
-      '-w',
-      '/home/node',
-      name,
-      'sh',
-      '-c',
-      'timeout 60s npm install --global --prefix /home/node/.local --ignore-scripts --no-fund --no-audit --fetch-retries 1 corepack@0.37.0 && corepack enable || true',
-    ])
+    let corepackAttempted = false
+    const prepareCorepack = () => {
+      run([
+        'exec',
+        '-w',
+        '/home/node',
+        name,
+        'sh',
+        '-c',
+        'timeout 60s npm install --global --prefix /home/node/.local --ignore-scripts --no-fund --no-audit --fetch-retries 1 corepack@0.37.0 && corepack enable || true',
+      ])
+      corepackAttempted = true
+    }
+
+    if (mode === 'preview') {
+      prepareCorepack()
+    }
 
     run(['exec', name, 'mkdir', '/tmp/work'])
 
@@ -150,13 +181,75 @@ const previewInContainer = <T>(scratch: string, archive: Buffer, task: (name: st
 
     run([...exec, 'sh', '-c', 'echo node_modules/ >> .git/info/exclude'])
 
-    const response = task(name)
+    result = task({
+      name,
+      git,
+      diff: () =>
+        git('diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', base, '--'),
+      apply: (patch) =>
+        run(
+          [
+            'exec',
+            '-i',
+            '-w',
+            '/tmp/work',
+            name,
+            ...gitCommand,
+            'apply',
+            '--index',
+            '--whitespace=nowarn',
+            '-',
+          ],
+          Buffer.from(patch)
+        ),
+      execute: (...args) => {
+        if (args[0] === 'corepack' && !corepackAttempted) {
+          prepareCorepack()
+        }
 
-    git('add', '--all')
+        // Only the guest reports a script exit code. Container and timeout failures throw.
+        const status = run(
+          [
+            ...exec,
+            'setpriv',
+            '--no-new-privs',
+            '/usr/bin/timeout',
+            '-k',
+            '5s',
+            '300s',
+            'node',
+            '--input-type=module',
+            '-e',
+            `import { spawnSync } from 'node:child_process'
+             import { lstatSync } from 'node:fs'
+             import { homedir } from 'node:os'
 
-    const diff = git('diff', '--cached', '--no-ext-diff', '--no-textconv', '--no-color', base, '--')
+             const files = ['.npmrc', homedir() + '/.npmrc']
 
-    result = { response, diff }
+             if (files.some(file => lstatSync(file, { throwIfNoEntry: false }))) {
+               console.log('npmrc')
+             } else {
+               const [command, ...args] = process.argv.slice(1)
+               console.log(spawnSync(command, args, { stdio: 'ignore' }).status)
+             }`,
+            '--',
+            ...args,
+          ],
+          undefined,
+          true
+        ).trim()
+
+        if (status === 'npmrc') {
+          throw new PreviewError('Remove .npmrc from the patch or the commands that create it.')
+        }
+
+        if (!/^\d{1,3}$/.test(status)) {
+          throw new PreviewError('The command could not start or stopped unexpectedly.')
+        }
+
+        return Number(status)
+      },
+    })
   } catch (error) {
     remove(messageFor(error))
     throw error
@@ -166,5 +259,19 @@ const previewInContainer = <T>(scratch: string, archive: Buffer, task: (name: st
 
   return result
 }
+
+const previewInContainer = <T>(scratch: string, archive: Buffer, task: (name: string) => T) =>
+  withWorkspace(
+    scratch,
+    archive,
+    ({ name, git, diff }) => {
+      const response = task(name)
+
+      git('add', '--all')
+
+      return { response, diff: diff() }
+    },
+    'preview'
+  )
 
 export default previewInContainer

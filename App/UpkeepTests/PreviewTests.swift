@@ -168,6 +168,22 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     )
 }
 
+@Test func savedValidationAcceptsOtherScriptNamesButRejectsUnsafeNames() {
+    func passed(_ name: String) -> ValidationResult {
+        ValidationResult(
+            baseSHA: String(repeating: "a", count: 40),
+            status: .passed,
+            manager: .npm,
+            install: .passed,
+            checks: [.init(name: name, status: .passed)],
+            reason: nil
+        )
+    }
+
+    #expect(passed("test:unit").valid)
+    #expect(!passed("test && deploy").valid)
+}
+
 @Test func previewRejectsInvalidPromptsChangedProfilesAndMismatchedResults() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
@@ -240,8 +256,10 @@ private func history(_ reports: ReportSummary...) throws -> String {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let other = Project(id: "other", name: "Other", preset: .expo, repository: "mobile")
-    let proposal = result(2)
+    var proposal = result(2)
+    proposal.validationStatus = .failed
     let mobile = result(3, project: other.id, repo: "mobile")
+    #expect(mobile.validationTitle == "Not validated")
     let failure = result(4, outcome: .blocked, summary: "Preview failed")
     let fixture = try Fixture([
         history(result(6, repo: "old"), result(5, outcome: .archived), failure, mobile, proposal, result(1)),

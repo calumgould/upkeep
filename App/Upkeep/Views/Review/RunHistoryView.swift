@@ -37,6 +37,22 @@ struct RunHistoryView: View {
     }
 }
 
+struct ValidationLabel: View {
+    let report: ReportSummary
+
+    private var color: Color {
+        switch report.validationStatus ?? .notValidated {
+        case .passed: .green
+        case .failed: .red
+        case .notValidated: .secondary
+        }
+    }
+
+    var body: some View {
+        Text(report.validationTitle).font(Typography.detail).foregroundStyle(color)
+    }
+}
+
 struct MaintenanceRow: View {
     let report: ReportSummary
     let select: () -> Void
@@ -52,7 +68,9 @@ struct MaintenanceRow: View {
                             .foregroundStyle(.secondary)
                     }
                     Text(verbatim: "\(report.owner)/\(report.repo)").lineLimit(1).truncationMode(.middle)
-                    if report.title == report.outcome.title {
+                    if report.hasProposedChanges {
+                        ValidationLabel(report: report)
+                    } else if report.title == report.outcome.title {
                         Text(verbatim: report.summary).lineLimit(1).foregroundStyle(.secondary)
                     }
                 }

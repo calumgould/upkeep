@@ -1,6 +1,6 @@
 # Upkeep
 
-A Mac menu bar app for previewing dependency updates. Pi works on a disposable copy of `main` and saves a report and diff. Upkeep doesn’t change your checkout or publish anything.
+A Mac menu bar app for previewing dependency updates. Pi works on a disposable copy of `main`. Upkeep runs [automatic checks](docs/projects.md#automatic-checks) on proposed changes and saves a report and diff. Upkeep doesn’t change your checkout or publish anything.
 
 ## Setup
 

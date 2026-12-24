@@ -60,13 +60,45 @@ export const request = z.discriminatedUnion('action', [
   }),
 ])
 
+const scriptName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/)
+const validationStatus = z.enum(['notValidated', 'failed', 'passed'])
+const step = z.enum(['skipped', 'failed', 'passed'])
+
+export const validation = z
+  .object({
+    baseSHA: z.string().regex(/^[a-f0-9]{40}$/),
+    status: validationStatus,
+    manager: z.enum(['npm', 'yarn', 'pnpm']).optional(),
+    install: step,
+    checks: z
+      .array(z.object({ name: scriptName, status: step }))
+      .max(20)
+      .refine((checks) => new Set(checks.map((check) => check.name)).size === checks.length),
+    reason: text.max(1024).optional(),
+  })
+  .refine(({ status, manager, install, checks, reason }) => {
+    if (status !== 'passed') {
+      return Boolean(reason)
+    }
+
+    return (
+      manager !== undefined &&
+      install === 'passed' &&
+      checks.length > 0 &&
+      checks.every((check) => check.status === 'passed') &&
+      !reason
+    )
+  })
+
 export const report = z.object({
   ...target,
   id: reportID,
   date: z.int().positive().max(253402300799999),
   summary: text.max(4096),
   outcome: z.enum(['preview', 'blocked', 'archived']),
+  validationStatus: validationStatus.optional(),
 })
 
 export type Preview = Extract<z.infer<typeof request>, { action: 'preview' }>
 export type Report = z.infer<typeof report>
+export type Validation = z.infer<typeof validation>

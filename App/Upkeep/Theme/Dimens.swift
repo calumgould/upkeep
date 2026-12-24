@@ -37,7 +37,7 @@ enum Dimens {
         static let projectListHeight: CGFloat = 292
         static let repositoryRowHeight: CGFloat = 32
         static let modelListHeight: CGFloat = 214
-        static let reviewMaxHeight: CGFloat = 134
+        static let reviewMaxHeight: CGFloat = 168
         static let historyMaxHeight: CGFloat = 390
         static let reportMinHeight: CGFloat = 56
         static let reportMaxHeight: CGFloat = 310

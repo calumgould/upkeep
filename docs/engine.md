@@ -4,7 +4,11 @@
 2. The engine checks the saved project and GitHub account. GitHub CLI downloads an archive of the current `main` commit using GET requests.
 3. Apple Container starts a disposable Linux VM. The engine extracts the archive from standard input and commits the initial files to a temporary `main` branch. The workspace has no Git remote, host mounts or host credentials.
 4. Pi runs on the Mac. Its only tool, `workspace`, passes Bash commands over standard input to `/tmp/work` in the container. The host shell doesn’t interpret the commands.
-5. The engine compares the final files with the initial commit, even if Pi made commits. Git uses the project’s ignore rules plus `node_modules/`. The engine discards the workspace and saves the [report and diff](projects.md#review-a-preview). If Pi fails, it saves only an error report.
+5. The engine compares the final files with the initial commit, even if Pi made commits. Git uses the project’s ignore rules plus `node_modules/`. The engine discards the workspace. If Pi fails, it saves only an error report.
+6. If there’s a diff, Upkeep starts a fresh container from the same archive without Pi. It detects [checks](projects.md#automatic-checks) in the original root `package.json`, independently of Pi. Without that file or matching scripts, Upkeep skips the install and records **Not validated** for manual review.
+7. When Upkeep finds checks, it requires one supported root lockfile. It applies the patch and verifies the exact diff. Validation fails if the proposal switches lockfiles or changes or removes a detected script. Upkeep doesn’t select scripts added by the patch.
+8. Upkeep runs `npm ci`, Yarn 4 `install --immutable` or pnpm `install --frozen-lockfile`, then each detected script. A nonzero script exit fails validation, but Upkeep continues with the remaining checks. A failed install, tracked edit, timeout or container error stops the run. Before each command, Upkeep also rejects `.npmrc` files or links in the project root or container user’s home folder.
+9. Upkeep keeps the [report and diff](projects.md#review-a-preview) even if validation fails. `report.json` records the base commit, install and check results. For a pass, it also records the SHA-256 digest of the patch. `report.md` shows the results separately from Pi’s summary.
 
 ## Isolation and limits
 
@@ -12,7 +16,7 @@ Only preview trusted repositories. The container can reach the internet and serv
 
 The engine requires a local `node:26-bookworm` image. It tries to install Corepack 0.37.0 under `/home/node/.local` for Yarn and pnpm. If the registry is unavailable, npm remains available. Commands run as `node` without Linux capabilities or privilege escalation.
 
-Each command has five minutes. Pi receives the last 16,000 characters of combined output. A Pi run has twenty minutes. The archive limit is 100 MiB and the diff limit is 4 MiB.
+Each command has five minutes. Pi receives the last 16,000 characters of combined output. A Pi run has twenty minutes. Each container has a 30-minute limit, including setup. The archive limit is 100 MiB and the diff limit is 4 MiB.
 
 ## Pi and credentials
 
@@ -34,9 +38,9 @@ The engine handles one JSON request at a time over standard input and output. Se
 | `repositories` | Return the owner and eligible names. Check the account ID and login before and after browsing. Reject more than 2,000 results before filtering. |
 | `piModels` | Return supported chat models, thinking levels and available defaults. Non-reasoning models offer `off`. Only models that explicitly support `xhigh` or `max` offer those levels. |
 | `checkSetup` | Check local tools, the image and the model catalogue. Only `GET /user` goes online. See [Check setup](setup.md#check-setup). |
-| `preview` | Check that the repository and `preset` match the saved project. Run the confirmed prompt with `react`, `expo`, `node` or `monorepo`. |
+| `preview` | Check the repository and `preset` against the saved project. Confirm the GitHub account. Run the confirmed prompt with `react`, `expo`, `node` or `monorepo`. |
 | `status` | List the latest 50 readable summaries, plus each linked project’s current proposal and its latest failure if newer. Include dismissed proposals so you can restore them. Archived reports don’t affect the dashboard. A valid preview takes priority over an archive with the same ID. |
-| `details` | Load the report and any diff on demand. Report an error if an expected diff is missing. |
+| `details` | Load the report and any diff on demand. Reject a missing diff or a diff that doesn’t match the digest of the passing patch. |
 
 ## Engine development
 

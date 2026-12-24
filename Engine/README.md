@@ -1,6 +1,6 @@
 # Preview engine
 
-The [Upkeep Mac app](../README.md) uses this TypeScript engine to download repositories, give Pi a disposable workspace and save reports.
+This TypeScript engine downloads repositories and gives Pi a disposable workspace for the [Upkeep Mac app](../README.md). It checks proposed changes in a fresh container and saves reports.
 
 ## Local setup
 

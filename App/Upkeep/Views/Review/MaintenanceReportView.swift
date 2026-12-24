@@ -63,6 +63,7 @@ struct MaintenanceReportView: View {
             }
             Text(verbatim: "\(report.owner)/\(report.repo) · main").font(Typography.repository)
             Text(verbatim: report.summary).lineLimit(4).help(report.summary)
+            if report.hasProposedChanges, details != nil { ValidationLabel(report: report) }
         }
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)

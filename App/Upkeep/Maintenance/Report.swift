@@ -1,5 +1,46 @@
 import Foundation
 
+enum ValidationStatus: String, Codable {
+    case notValidated, failed, passed
+
+    var title: String {
+        switch self {
+        case .notValidated: "Not validated"
+        case .failed: "Validation failed"
+        case .passed: "Validation passed"
+        }
+    }
+}
+
+struct ValidationResult: Codable {
+    enum Step: String, Codable { case skipped, failed, passed }
+    enum Manager: String, Codable { case npm, yarn, pnpm }
+    struct Check: Codable {
+        let name: String
+        let status: Step
+    }
+
+    let baseSHA: String
+    let status: ValidationStatus
+    let manager: Manager?
+    let install: Step
+    let checks: [Check]
+    let reason: String?
+
+    var valid: Bool {
+        guard baseSHA.wholeMatch(of: /[a-f0-9]{40}/) != nil, checks.count <= 20,
+            checks.allSatisfy({ $0.name.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9:._-]{0,63}/) != nil }),
+            Set(checks.map(\.name)).count == checks.count
+        else { return false }
+
+        if status != .passed { return reason.map(validText) == true }
+
+        return manager != nil && install == .passed && !checks.isEmpty
+            && checks.allSatisfy { $0.status == .passed }
+            && reason == nil
+    }
+}
+
 struct ReportSummary: Codable, Hashable, Identifiable {
     enum Outcome: String, Codable {
         case blocked, preview, archived
@@ -20,6 +61,9 @@ struct ReportSummary: Codable, Hashable, Identifiable {
     let date: Int64
     let outcome: Outcome
     let summary: String
+    var validationStatus: ValidationStatus?
+
+    var validationTitle: String { (validationStatus ?? .notValidated).title }
 
     var hasProposedChanges: Bool { outcome == .preview && summary == "Changes proposed" }
 
@@ -38,7 +82,8 @@ struct ReportSummary: Codable, Hashable, Identifiable {
     static func validID(_ id: String) -> Bool { id.wholeMatch(of: /[a-f0-9]{64}/) != nil }
 
     var valid: Bool {
-        Self.validID(id) && Project.validID(project) && validOwner(owner)
+        (validationStatus == nil || hasProposedChanges) && Self.validID(id) && Project.validID(project)
+            && validOwner(owner)
             && Project.validRepository(repo) && (1...253_402_300_799_999).contains(date) && validText(summary)
     }
 }
@@ -52,6 +97,7 @@ struct ReportDetails: Codable {
     let report: ReportSummary
     let markdown: String
     let diff: String?
+    var validation: ValidationResult?
 
     func filesForEditor(in profile: Profile) -> [URL]? {
         guard let markdown = savedFile(.report, in: profile) else { return nil }

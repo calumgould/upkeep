@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto'
+import { hash, randomBytes } from 'node:crypto'
 import {
   accessSync,
   constants,
@@ -13,7 +13,7 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
-import { report, type Preview, type Report } from '#src/types/preview'
+import { report, validation, type Preview, type Report, type Validation } from '#src/types/preview'
 import { PreviewError } from '#src/utils/errors'
 
 const profileFile = z.object({
@@ -30,7 +30,7 @@ const read = (path: string, limit: number) => {
     throw new PreviewError('Check the profile and report files.')
   }
 
-  return readFileSync(path, 'utf8')
+  return readFileSync(path)
 }
 
 const reports = (profile: string) => {
@@ -44,7 +44,7 @@ const reports = (profile: string) => {
 }
 
 const readProfile = (profile: string) =>
-  profileFile.parse(JSON.parse(read(join(profile, 'Upkeep.json'), 8_388_608)))
+  profileFile.parse(JSON.parse(read(join(profile, 'Upkeep.json'), 8_388_608).toString()))
 
 export const checkProject = ({ profile, project, repo, preset }: Preview) => {
   const folder = reports(profile)
@@ -62,18 +62,21 @@ export const checkProject = ({ profile, project, repo, preset }: Preview) => {
   }
 }
 
-const savedReport = report.extend({ hasDiff: z.boolean().optional() })
+const savedReport = report.omit({ validationStatus: true }).extend({
+  hasDiff: z.boolean().optional(),
+  patchSHA256: z.hash('sha256').optional().catch(undefined),
+})
 
 const summary = (root: string, id: string) => {
   for (const prefix of ['preview', 'maintenance']) {
     const folder = join(root, `${prefix}-${id}`)
 
     try {
-      const saved = JSON.parse(read(join(folder, 'report.json'), 512_000))
+      const saved = JSON.parse(read(join(folder, 'report.json'), 512_000).toString())
 
       const archived = prefix === 'maintenance'
 
-      const { hasDiff, ...data } = savedReport.parse(
+      const { hasDiff, patchSHA256, ...data } = savedReport.parse(
         archived ? { ...saved, outcome: 'archived' } : saved
       )
 
@@ -85,7 +88,22 @@ const summary = (root: string, id: string) => {
         ? saved.outcome === 'review' || saved.outcome === 'updated'
         : (hasDiff ?? (data.outcome === 'preview' && data.summary === 'Changes proposed'))
 
-      return { folder, report: data, expectsDiff }
+      const entry: Report = data
+      let result: Validation | undefined
+
+      if (expectsDiff && entry.outcome === 'preview' && entry.summary === 'Changes proposed') {
+        result = validation.safeParse(saved.validation).data
+
+        if (result?.status === 'passed' && !patchSHA256) {
+          result = undefined
+        }
+
+        if (result) {
+          entry.validationStatus = result.status
+        }
+      }
+
+      return { folder, report: entry, expectsDiff, result, patchSHA256 }
     } catch {
       // An unreadable preview must not hide an archived report with the same ID.
       continue
@@ -154,7 +172,15 @@ export const history = (profile: string) => {
   return entries.filter((entry, index) => index < 50 || reviews.has(entry.id))
 }
 
-export const details = (profile: string, id: string) => {
+export const details = (
+  profile: string,
+  id: string
+): {
+  report: Report
+  markdown: string
+  diff?: string | undefined
+  validation?: Validation
+} => {
   const entry = summary(reports(profile), id)
 
   if (!entry) {
@@ -163,18 +189,18 @@ export const details = (profile: string, id: string) => {
 
   const { folder, report, expectsDiff } = entry
 
-  const markdown = read(join(folder, 'report.md'), 512_000)
+  const markdown = read(join(folder, 'report.md'), 512_000).toString()
 
   if (report.outcome === 'blocked') {
     return { report, markdown }
   }
 
   const patch = join(folder, 'change.diff')
-  let diff: string | undefined
+  let bytes: Buffer | undefined
 
   try {
     if (expectsDiff || lstatSync(patch, { throwIfNoEntry: false })) {
-      diff = read(patch, 4_194_304)
+      bytes = read(patch, 4_194_304)
     }
   } catch {
     throw new PreviewError(
@@ -182,11 +208,20 @@ export const details = (profile: string, id: string) => {
     )
   }
 
+  if (
+    entry.result?.status === 'passed' &&
+    (!bytes || hash('sha256', bytes) !== entry.patchSHA256)
+  ) {
+    throw new PreviewError('The saved diff differs from the validated patch. Start a new preview.')
+  }
+
+  const diff = bytes?.toString()
+
   if (diff !== undefined && !diff.trim()) {
     throw new PreviewError('The saved diff is empty.')
   }
 
-  return { report, markdown, diff }
+  return { report, markdown, diff, ...(entry.result && { validation: entry.result }) }
 }
 
 export const saveReport = (
@@ -194,7 +229,8 @@ export const saveReport = (
   outcome: 'preview' | 'blocked',
   title: string,
   markdown: string,
-  diff?: string
+  diff?: string,
+  result?: Validation
 ) => {
   const id = randomBytes(32).toString('hex')
 
@@ -206,13 +242,15 @@ export const saveReport = (
     date: Date.now(),
     outcome,
     summary: title,
+    ...(result && { validationStatus: result.status }),
   })
 
   if (
     !markdown.trim() ||
     /[\u0000\p{Bidi_Control}]/u.test(markdown + (diff ?? '')) ||
     Buffer.byteLength(markdown) > 512_000 ||
-    Buffer.byteLength(JSON.stringify({ report: entry, markdown, diff })) > 8_388_608
+    Buffer.byteLength(JSON.stringify({ report: entry, markdown, diff, validation: result })) >
+      8_388_608
   ) {
     throw new PreviewError('The preview output is too large or contains unsupported characters.')
   }
@@ -230,7 +268,9 @@ export const saveReport = (
     write('change.diff', diff)
   }
 
-  write('report.json', JSON.stringify({ ...entry, hasDiff: Boolean(diff) }, null, 2) + '\n')
+  const patchSHA256 = result?.status === 'passed' && diff ? hash('sha256', diff) : undefined
+  const saved = { ...entry, hasDiff: Boolean(diff), validation: result, patchSHA256 }
+  write('report.json', JSON.stringify(saved, null, 2) + '\n')
 
   return entry
 }

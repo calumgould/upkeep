@@ -42,17 +42,29 @@ The built-in prompts ask Pi to check every direct dependency against its registr
 
 Upkeep follows Pi’s defaults unless you override them in **Settings → Pi Model**. **Follow Pi** clears both overrides. Upkeep won’t substitute another model. If a thinking level is unavailable, it uses the next higher level or the highest available level.
 
+## Automatic checks
+
+Pi inspects the project and decides which checks to run. Use project notes to ask Pi for extra checks. Notes don’t change Upkeep’s independent validation.
+
+If Pi proposes changes, Upkeep reads the original root `package.json` in a fresh container. It looks for non-empty scripts named `typecheck`, `lint`, `format:check`, `test`, `build` and `check`. Upkeep applies the patch, performs a locked install and runs every matching script in that order.
+
+If there’s no root `package.json` or no matching script, Upkeep skips the install and checks. Review the diff manually.
+
 ## Review a preview
 
 **Changes to review** lists the latest proposal for each linked project, newest first. A successful preview replaces the previous proposal or clears it if there are no changes. A failed preview leaves the proposal in place.
 
-Choose a report on the dashboard or project screen, or open **History** (⌘Y). **Changes proposed** and **No changes made** describe the diff, not whether checks passed. Review the changes and check Pi’s summary for failed or skipped checks.
+Choose a report on the dashboard or project screen, or open **History** (⌘Y). **Changes proposed** and **No changes made** describe the diff. History shows the result at the time of the preview, separate from Pi’s summary.
+
+- **Validation passed** means the locked install and all checks in the report passed on that patch. When you open the report, Upkeep checks that the saved diff still matches the patch. If the diff changed, start a new preview.
+- **Validation failed** keeps the proposal and diff for review. Check the report for failed or skipped steps.
+- **Not validated** means Upkeep found no matching scripts or the report has no validation result.
 
 Click **×** beside a proposal or **Dismiss Review** in the report to hide it. To undo this, open the current proposal in **History** and choose **Restore Review**. Upkeep saves this choice in `Upkeep.json` for that report only. It doesn’t change the report or apply the diff.
 
 **Open in Editor** opens `report.md` and, when present, `change.diff` in the editor you chose in **Settings**. Otherwise, macOS uses the default app for each file type. **Actions** (…) lets you show the report in Finder, copy the report or copy the diff. Check for sensitive information before sharing.
 
-Reports include the provider, model, thinking level and duration. If Pi doesn’t report a thinking level, Upkeep labels the requested level. Failed runs save an error report without a partial diff.
+Reports include the provider, model, thinking level and duration. If Pi doesn’t report a thinking level, Upkeep labels the requested level. If Pi fails, Upkeep saves an error report without a partial diff.
 
 ## Profile and reports
 

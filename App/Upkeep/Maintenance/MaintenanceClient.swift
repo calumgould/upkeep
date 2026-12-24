@@ -49,7 +49,7 @@ struct MaintenanceClient: Sendable {
         case failure(String)
 
         private enum Key: String, CodingKey {
-            case error, owner, repositories, report, reports, markdown, diff
+            case error, owner, repositories, report, reports, markdown, diff, validation
             case models, defaultModel, defaultThinkingLevel
             case node, github, container, image, piVersion, catalog, piError
         }
@@ -151,7 +151,8 @@ struct MaintenanceClient: Sendable {
             Request(action: .details, profile: profile.folder.path, id: report.id)
         )
 
-        guard details.report == report, validText(details.markdown), details.diff.map(validText) != false
+        guard details.report == report, validText(details.markdown), details.diff.map(validText) != false,
+            details.validation?.status == report.validationStatus, details.validation?.valid != false
         else { throw ServiceError.response }
 
         return details
