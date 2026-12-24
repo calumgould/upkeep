@@ -23,7 +23,7 @@ struct Profile {
         guard folder.isFileURL, Project.directory(at: folder.path) != nil else { throw ProjectError.folder }
 
         do {
-            let data = try LocalFile.read(folder.appending(path: "Upkeep.json"), limit: 8_388_608, trusted: true)
+            let data = try LocalFile.read(folder.appending(path: "Upkeep.json"), limit: 8_388_608)
             let preferences = try JSONDecoder().decode(Preferences.self, from: data)
             try preferences.validate()
             return Profile(folder: folder, preferences: preferences, contents: data)
@@ -65,7 +65,7 @@ struct ProfileSelection: Codable, Equatable {
     }
 
     func open() throws -> Profile {
-        guard Project.validPath(folder) else { throw ProjectError.invalid }
+        guard format == "Upkeep-selection-1", Project.validPath(folder) else { throw ProjectError.invalid }
 
         let profile = try Profile.open(URL(filePath: folder, directoryHint: .isDirectory))
 
@@ -86,15 +86,13 @@ struct ProfileStore {
         let data: Data
 
         do {
-            data = try LocalFile.read(file, limit: 16_384, trusted: true)
+            data = try LocalFile.read(file, limit: 16_384)
         } catch POSIXError.ENOENT where selection == nil {
             return nil
         }
 
         selection = data
         let selected = try JSONDecoder().decode(ProfileSelection.self, from: data)
-
-        guard selected.format == "Upkeep-selection-1" else { throw ProjectError.invalid }
 
         return try selected.open()
     }

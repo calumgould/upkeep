@@ -1,12 +1,12 @@
+import Accessibility
 import SwiftUI
 
 struct MaintenanceReportView: View {
     let model: Dashboard
     let report: ReportSummary
-    @Binding var path: [Page]
-    @State var details: ReportDetails?
-    @State var showingChanges = false
-    @State var confirming = false
+    @State private var details: ReportDetails?
+    @State private var showingChanges = false
+    @State private var copyStatus: String?
     @State private var error: String?
 
     var body: some View {
@@ -23,55 +23,32 @@ struct MaintenanceReportView: View {
         .textSelection(.enabled)
 
         if let details {
-            if confirming, model.canDecide(report), let hash = report.hash {
-                VStack(alignment: .leading, spacing: 10) {
-                    Text("Push this change to main?").font(.headline)
-                    Text(verbatim: "\(report.owner)/\(report.repo) · main")
-                    Text(verbatim: "Change: \(hash)").font(.system(.callout, design: .monospaced))
-                    Text("Upkeep will recheck this proposal before pushing. A push may deploy the app.")
-                }
-                .fixedSize(horizontal: false, vertical: true)
-                .textSelection(.enabled)
-                .padding(14)
-                .card()
+            let changes = showingChanges ? details.diff : nil
+            ReportTextView(text: changes ?? details.markdown, monospaced: changes != nil)
+                .id(showingChanges)
 
-                HStack {
-                    Spacer()
-                    Button("Cancel", role: .cancel) { confirming = false }
-                    Button("Approve & Push") { decide(approval: details) }
-                        .disabled(!model.canStart)
-                }
-            } else {
-                let changes = showingChanges ? details.diff : nil
-                ReportTextView(text: changes ?? details.markdown, monospaced: changes != nil)
-                    .id(showingChanges)
+            HStack {
+                Button("Copy Report") { copy(details.markdown, name: "Report") }
 
-                if report.outcome == .review && !model.canDecide(report) {
-                    Text("This proposal isn’t available for approval. Refresh and check Automation.")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
-                }
-
-                HStack {
-                    skipButton
+                if let diff = details.diff {
+                    Button("Copy Diff") { copy(diff, name: "Diff") }
 
                     Spacer()
 
-                    if details.diff != nil {
-                        Button(showingChanges ? "View Report" : "View Changes") { showingChanges.toggle() }
-                    }
-
-                    if showingChanges && model.canDecide(report) {
-                        Button("Approve & Push…") { confirming = true }.disabled(!model.canStart)
+                    Button(showingChanges ? "View Report" : "View Changes") {
+                        showingChanges.toggle()
+                        copyStatus = nil
                     }
                 }
+            }
+            .controlSize(.small)
+
+            if let copyStatus {
+                Text(copyStatus).font(.callout)
             }
         } else if let error {
             Text(verbatim: error).fixedSize(horizontal: false, vertical: true)
-            HStack {
-                skipButton
-                Spacer()
-                Button("Try Again") { self.error = nil }
-            }
+            Button("Try Again") { self.error = nil }
         } else {
             ActivityIndicator("Loading report")
                 .frame(minHeight: 56)
@@ -79,12 +56,14 @@ struct MaintenanceReportView: View {
         }
     }
 
-    @ViewBuilder private var skipButton: some View {
-        if model.canDecide(report, skipping: true) {
-            Button("Skip") { decide() }
-                .help("Dismiss this proposal without publishing changes")
-                .disabled(!model.canStart)
-        }
+    private func copy(_ text: String, name: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        let copied = pasteboard.setString(text, forType: .string)
+
+        let message = copied ? "\(name) copied." : "Couldn’t copy the \(name.lowercased()). Try again."
+        copyStatus = message
+        AccessibilityNotification.Announcement(message).post()
     }
 
     private func load() async {
@@ -95,32 +74,6 @@ struct MaintenanceReportView: View {
             if !Task.isCancelled { details = result }
         } catch {
             if !Task.isCancelled { self.error = (error as? ServiceError ?? .response).localizedDescription }
-        }
-    }
-
-    private func decide(approval: ReportDetails? = nil) {
-        guard model.canDecide(report, skipping: approval == nil), approval == nil || (confirming && showingChanges)
-        else { return }
-
-        Task {
-            let result: Void? = await model.perform(
-                approval == nil ? "Skipping the proposal…" : "Rechecking the proposal…",
-                refreshAfter: true
-            ) { profile in
-                guard model.canDecide(report, skipping: approval == nil) else { throw ServiceError.changed }
-
-                if let approval {
-                    guard approval.report == report else { throw ServiceError.changed }
-
-                    try await model.service.approve(profile, status: model.automation, details: approval)
-                } else {
-                    try await model.service.skip(profile, status: model.automation, report: report)
-                }
-            }
-
-            confirming = false
-
-            if result != nil { path = [.history] }
         }
     }
 }

@@ -6,6 +6,11 @@
 	objectVersion = 77;
 	objects = {
 
+/* Begin PBXBuildFile section */
+		4B41DE282F310000003BAFA0 /* Subprocess in Frameworks */ = {isa = PBXBuildFile; productRef = 4B41DE2B2F310000003BAFA0 /* Subprocess */; };
+		4B41DE292F310000003BAFA0 /* Subprocess in Frameworks */ = {isa = PBXBuildFile; productRef = 4B41DE2C2F310000003BAFA0 /* Subprocess */; };
+/* End PBXBuildFile section */
+
 /* Begin PBXFileReference section */
 		4B41DE062F310000003BAFA0 /* Upkeep.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Upkeep.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		4B41DE072F310000003BAFA0 /* UpkeepTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UpkeepTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -45,6 +50,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B41DE282F310000003BAFA0 /* Subprocess in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -52,6 +58,7 @@
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
 			files = (
+				4B41DE292F310000003BAFA0 /* Subprocess in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -98,6 +105,9 @@
 				4B41DE0B2F310000003BAFA0 /* Upkeep */,
 			);
 			name = Upkeep;
+			packageProductDependencies = (
+				4B41DE2B2F310000003BAFA0 /* Subprocess */,
+			);
 			productName = Upkeep;
 			productReference = 4B41DE062F310000003BAFA0 /* Upkeep.app */;
 			productType = "com.apple.product-type.application";
@@ -119,6 +129,9 @@
 				4B41DE0C2F310000003BAFA0 /* UpkeepTests */,
 			);
 			name = UpkeepTests;
+			packageProductDependencies = (
+				4B41DE2C2F310000003BAFA0 /* Subprocess */,
+			);
 			productName = UpkeepTests;
 			productReference = 4B41DE072F310000003BAFA0 /* UpkeepTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
@@ -149,6 +162,9 @@
 				Base,
 			);
 			mainGroup = 4B41DE0F2F310000003BAFA0;
+			packageReferences = (
+				4B41DE2A2F310000003BAFA0 /* XCRemoteSwiftPackageReference "swift-subprocess" */,
+			);
 			preferredProjectObjectVersion = 77;
 			productRefGroup = 4B41DE112F310000003BAFA0 /* Products */;
 			projectDirPath = "";
@@ -191,10 +207,10 @@
 			);
 			name = "Build Engine";
 			outputPaths = (
-				"$(SRCROOT)/../Engine/dist/codex.mjs",
 				"$(SRCROOT)/../Engine/dist/index.mjs",
-				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Maintenance/codex.mjs",
+				"$(SRCROOT)/../Engine/dist/workspace.mjs",
 				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Maintenance/index.mjs",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Maintenance/workspace.mjs",
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 			shellPath = /bin/sh;
@@ -229,7 +245,7 @@
 				CODE_SIGN_STYLE = Manual;
 				DEBUG_INFORMATION_FORMAT = dwarf;
 				ENABLE_TESTABILITY = YES;
-				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				ONLY_ACTIVE_ARCH = YES;
 				SDKROOT = macosx;
 				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
@@ -245,7 +261,7 @@
 				CODE_SIGN_IDENTITY = "-";
 				CODE_SIGN_STYLE = Manual;
 				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
-				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				MACOSX_DEPLOYMENT_TARGET = 27.0;
 				SDKROOT = macosx;
 				SWIFT_COMPILATION_MODE = wholemodule;
 				SWIFT_VERSION = 6.0;
@@ -330,6 +346,30 @@
 			defaultConfigurationName = Release;
 		};
 /* End XCConfigurationList section */
+
+/* Begin XCRemoteSwiftPackageReference section */
+		4B41DE2A2F310000003BAFA0 /* XCRemoteSwiftPackageReference "swift-subprocess" */ = {
+			isa = XCRemoteSwiftPackageReference;
+			repositoryURL = "https://github.com/swiftlang/swift-subprocess.git";
+			requirement = {
+				kind = exactVersion;
+				version = 1.0.3;
+			};
+		};
+/* End XCRemoteSwiftPackageReference section */
+
+/* Begin XCSwiftPackageProductDependency section */
+		4B41DE2B2F310000003BAFA0 /* Subprocess */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4B41DE2A2F310000003BAFA0 /* XCRemoteSwiftPackageReference "swift-subprocess" */;
+			productName = Subprocess;
+		};
+		4B41DE2C2F310000003BAFA0 /* Subprocess */ = {
+			isa = XCSwiftPackageProductDependency;
+			package = 4B41DE2A2F310000003BAFA0 /* XCRemoteSwiftPackageReference "swift-subprocess" */;
+			productName = Subprocess;
+		};
+/* End XCSwiftPackageProductDependency section */
 	};
 	rootObject = 4B41DE152F310000003BAFA0 /* Project object */;
 }

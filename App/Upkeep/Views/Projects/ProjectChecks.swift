@@ -3,40 +3,28 @@ import SwiftUI
 struct ProjectChecks: View {
     let model: Dashboard
     @Binding var project: Project
+    @Binding var presetChosen: Bool
     @Binding var error: String?
     @State private var loading = false
     @State private var browseError: String?
     @State private var repositories: RepositoryBrowser.Results?
-    @State private var preview = false
 
-    private var preset: Preset { project.preset ?? .local }
+    private var preset: Binding<Preset> {
+        Binding(
+            get: { project.preset ?? .local },
+            set: {
+                project.preset = $0
+                presetChosen = true
+            }
+        )
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
             HStack {
-                Picker("Project type", selection: Binding(get: { preset }, set: { project.preset = $0 })) {
-                    ForEach(Preset.allCases, id: \.self) { Text($0.title).tag($0) }
-                }
-                .pickerStyle(.menu)
-
-                if let path = project.path {
-                    Button("Detect") {
-                        guard let folder = Project.directory(at: path) else {
-                            error = ProjectError.folder.localizedDescription
-                            return
-                        }
-
-                        project.preset = Preset.detect(in: folder)
-                        error = nil
-                    }
-                    .help("Detect the project type from package.json")
-                }
-            }
-
-            HStack {
                 Text("GitHub")
                 TextField(
-                    "Repository name (optional)",
+                    "Repository name",
                     text: Binding(
                         get: { project.repository ?? "" },
                         set: { project.repository = $0.isEmpty ? nil : $0 }
@@ -65,37 +53,29 @@ struct ProjectChecks: View {
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
             }
 
-            if preset != .local {
-                DisclosureGroup("Review guidance") {
-                    VStack(alignment: .leading, spacing: 8) {
-                        Picker("Guidance", selection: $preview) {
-                            Text("Project notes").tag(false)
-                            Text("Preview").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .labelsHidden()
+            HStack {
+                Picker("Project type", selection: preset) {
+                    ForEach(Preset.allCases, id: \.self) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.menu)
 
-                        if preview {
-                            GuidancePreview(
-                                preset: preset,
-                                prompts: model.preferences?.prompts,
-                                notes: project.notes
-                            )
-                        } else {
-                            GuidanceField(
-                                text: Binding(
-                                    get: { project.notes ?? "" },
-                                    set: { project.notes = $0.isEmpty ? nil : $0 }
-                                )
-                            )
+                if let path = project.path {
+                    Button("Detect") {
+                        guard let folder = Project.directory(at: path) else {
+                            error = ProjectError.folder.localizedDescription
+                            return
                         }
 
-                        Text("The reviewer receives these notes. Don’t include secrets.")
-                            .foregroundStyle(.secondary)
+                        project.preset = Preset.detect(in: folder)
+                        presetChosen = false
+                        error = nil
                     }
-                    .padding(.top, 6)
+                    .help("Detect the project type from package.json")
                 }
             }
+
+            Text("For previews, choose a repository and a React or Expo type. Otherwise, choose a folder.")
+                .font(.callout).foregroundStyle(.secondary)
         }
         .fixedSize(horizontal: false, vertical: true)
     }
@@ -104,10 +84,7 @@ struct ProjectChecks: View {
         browseError = nil
 
         do {
-            let owner = try await model.service.githubOwner()
-            guard loading, !Task.isCancelled else { return }
-
-            let names = try await model.service.repositories(for: owner)
+            let (owner, names) = try await model.service.repositories()
             guard loading, !Task.isCancelled else { return }
 
             repositories = RepositoryBrowser.Results(owner: owner, names: names)

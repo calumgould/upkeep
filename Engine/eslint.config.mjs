@@ -16,6 +16,9 @@ export default defineConfig(globalIgnores(['dist/', 'coverage/', '.yarn/']), {
     },
   },
   plugins: { '@stylistic': stylistic, 'import-x': importX },
+  settings: {
+    'import-x/internal-regex': '^#src/',
+  },
   rules: {
     curly: ['error', 'all'],
     eqeqeq: 'error',

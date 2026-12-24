@@ -5,7 +5,6 @@ import Testing
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let file = root.appending(path: "package.json")
-    var project = Project()
 
     for (json, preset) in [
         (#"{"dependencies":{"react":"19"},"scripts":{"build":"ignored"}}"#, Preset.react),
@@ -14,6 +13,7 @@ import Testing
         ("not JSON", .local),
         (#"{"dependencies":{"react":"19"}}"# + String(repeating: " ", count: 524_288), .local),
     ] {
+        var project = Project()
         try Data(json.utf8).write(to: file)
         try project.chooseFolder(root, adding: true)
         #expect(project.preset == preset)
@@ -25,13 +25,33 @@ import Testing
     try Data(#"{"dependencies":{"react":"19"}}"#.utf8).write(to: other)
     try FileManager.default.createSymbolicLink(at: file, withDestinationURL: other)
     #expect(Preset.detect(in: root) == .local)
-
-    project.preset = .expo
-    try project.chooseFolder(root, adding: false)
-    #expect(project.preset == .expo)
 }
 
-@MainActor @Test func reviewPromptsStayInTheProfileWithoutEnablingAutomation() async throws {
+@Test func replacingTheFolderUpdatesOnlyAutomaticPresetsForNewProjects() throws {
+    let react = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: react) }
+    let expo = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: expo) }
+    try Data(#"{"dependencies":{"react":"19"}}"#.utf8).write(to: react.appending(path: "package.json"))
+    try Data(#"{"dependencies":{"react":"19","react-native":"1","expo":"57"}}"#.utf8)
+        .write(to: expo.appending(path: "package.json"))
+
+    var project = Project()
+    try project.chooseFolder(react, adding: true)
+    #expect(project.preset == .react)
+    try project.chooseFolder(expo, adding: true)
+    #expect(project.preset == .expo)
+
+    for choice in [Preset.local, .expo] {
+        project.preset = choice
+        try project.chooseFolder(react, adding: true, presetChosen: true)
+        #expect(project.preset == choice)
+        try project.chooseFolder(react, adding: false)
+        #expect(project.preset == choice)
+    }
+}
+
+@MainActor @Test func previewUsesTheSavedPromptOrDefaultWithProjectNotes() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let model = try dashboardWithProfile(root: root)
@@ -44,25 +64,33 @@ import Testing
     )
     let limit = String(repeating: "é", count: 1000)
     try model.save(project)
-    try model.savePrompts(ReviewPrompts(react: "Check routing.", expo: limit))
+    #expect(model.target(for: project)?.prompt == Preset.expo.prompt + "\n\nCheck forms.")
+
+    try model.savePrompts(MaintenancePrompts(react: "Check routing.", expo: limit))
     let restored = Dashboard(root: root)
-    await restored.refresh()
     let target = try #require(restored.target(for: project))
     #expect(restored.preferences?.prompts?[target.preset] == limit)
     #expect(restored.projects.first?.notes == project.notes)
-    #expect(restored.automation.grants.isEmpty)
+    #expect(target.prompt == limit + "\n\nCheck forms.")
 
-    #expect(throws: ProjectError.guidance) { try restored.savePrompts(ReviewPrompts(expo: limit + "x")) }
-    #expect(throws: ProjectError.guidance) { try restored.savePrompts(ReviewPrompts(react: "bad\0text")) }
+    #expect(throws: ProjectError.guidance) { try restored.savePrompts(MaintenancePrompts(expo: limit + "x")) }
+    #expect(throws: ProjectError.guidance) { try restored.savePrompts(MaintenancePrompts(react: "bad\0text")) }
     #expect(throws: ProjectError.duplicateRepository) {
         try restored.save(Project(name: "Other", preset: .react, repository: "SAMPLE"))
     }
 
-    for repo in ["owner/project", "..", "../outside", "app.GIT", "-c", "test..app", "app\nname", "auth"] {
-        #expect(throws: ProjectError.repository) { try restored.save(Project(name: "Unsafe", repository: repo)) }
+    for repo in ["owner/project", ".", "..", "../outside", "app.GIT", "app\\name", "app\nname"] {
+        #expect(throws: ProjectError.repository) {
+            try restored.save(Project(name: "Unsafe", preset: .react, repository: repo))
+        }
     }
 
-    try restored.savePrompts(ReviewPrompts(react: Preset.react.prompt, expo: Preset.expo.prompt))
+    for name in ["personal", "Credentials", "auth", "secrets", "enabled", ".github", "-c", "_app", "test..app"] {
+        #expect(Project.validRepository(name))
+        #expect(!Project.validID(name))
+    }
+
+    try restored.savePrompts(MaintenancePrompts(react: Preset.react.prompt, expo: Preset.expo.prompt))
     var local = project
     local.preset = .local
     local.notes = "    "

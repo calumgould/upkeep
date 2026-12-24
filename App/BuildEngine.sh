@@ -3,7 +3,7 @@ set -eu
 cd "$SRCROOT/.."
 
 resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Maintenance"
-for path in Engine Engine/dist Engine/dist/codex.mjs Engine/dist/index.mjs "$resources"; do
+for path in Engine Engine/dist Engine/dist/index.mjs Engine/dist/workspace.mjs "$resources"; do
     if [ -L "$path" ]; then
         echo "error: Use a local path, not a symbolic link: $path" >&2
         exit 1
@@ -24,17 +24,17 @@ cd Engine
 corepack yarn build
 
 mkdir -p "$resources"
-extra=$(find "$resources" -mindepth 1 ! -name codex.mjs ! -name index.mjs -print)
+extra=$(find "$resources" -mindepth 1 ! -name index.mjs ! -name workspace.mjs -print)
 if [ -n "$extra" ]; then
     echo "error: Unexpected engine files. Choose Product > Clean Build Folder and rebuild." >&2
     exit 1
 fi
 
-for file in dist/codex.mjs dist/index.mjs; do
-    if [ ! -f "$file" ] || [ -L "$file" ] || [ -L "$resources/${file##*/}" ]; then
+for file in index.mjs workspace.mjs; do
+    if [ ! -f "dist/$file" ] || [ -L "dist/$file" ] || [ -L "$resources/$file" ]; then
         echo "error: Missing or linked engine output: $file" >&2
         exit 1
     fi
 
-    install -m 644 "$file" "$resources/"
+    install -m 644 "dist/$file" "$resources/"
 done

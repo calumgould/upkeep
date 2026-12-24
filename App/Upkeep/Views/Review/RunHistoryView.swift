@@ -4,28 +4,18 @@ struct RunHistoryView: View {
     let model: Dashboard
     @Binding var path: [Page]
 
-    private var reports: [ReportSummary] { model.automation.reports }
-
     var body: some View {
-        if model.statusIssue != nil {
-            HStack {
-                Label(
-                    reports.isEmpty ? "Can’t load reports." : "Reports may be out of date.",
-                    systemImage: "exclamationmark.triangle"
-                )
+        if let issue = model.statusIssue {
+            Label(issue, systemImage: "exclamationmark.triangle")
                 .fixedSize(horizontal: false, vertical: true)
-                Spacer()
-                Button("Try Again") { Task { await model.refresh() } }
-                    .disabled(model.refreshing)
-            }
         }
 
-        if reports.isEmpty {
-            if !model.loadingStatus && model.statusIssue == nil {
+        if model.reports.isEmpty {
+            if !model.refreshing && model.statusIssue == nil {
                 Text("No reports yet").foregroundStyle(.secondary).padding(.vertical, 12)
             }
         } else {
-            let rows = RowList(items: reports) { report in
+            let rows = RowList(items: model.reports) { report in
                 MaintenanceRow(report: report) { path.append(.maintenance(report)) }
             }
 
@@ -57,13 +47,15 @@ struct MaintenanceRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: 4) {
                     HStack {
-                        Text(report.outcome.title).font(.headline)
+                        Text(report.title).font(.headline)
                         Spacer()
                         Text(report.timestamp.formatted(date: .abbreviated, time: .shortened))
                             .foregroundStyle(.secondary)
                     }
                     Text(verbatim: "\(report.owner)/\(report.repo)").lineLimit(1).truncationMode(.middle)
-                    Text(verbatim: report.summary).lineLimit(1).foregroundStyle(.secondary)
+                    if report.title == report.outcome.title {
+                        Text(verbatim: report.summary).lineLimit(1).foregroundStyle(.secondary)
+                    }
                 }
                 .font(.callout)
                 Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)

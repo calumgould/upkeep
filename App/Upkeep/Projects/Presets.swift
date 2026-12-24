@@ -3,7 +3,7 @@ import Foundation
 enum Preset: String, Codable, CaseIterable {
     case local, react, expo
 
-    static let reviewable = allCases.filter { $0 != .local }
+    static let previewable = allCases.filter { $0 != .local }
 
     var title: String {
         switch self {
@@ -18,15 +18,13 @@ enum Preset: String, Codable, CaseIterable {
         case .local: ""
         case .react:
             """
-            • Check React and React DOM versions, hooks and rendering.
-            • Review changes to routes, forms and error handling.
-            • Check the production build and flag gaps in browser coverage.
+            Use this React project’s own tools to update dependencies to compatible stable versions.
+            Run the available checks. Fix regressions without weakening checks. Summarise the changes and results.
             """
         case .expo:
             """
-            • Check Expo, React Native and native module compatibility.
-            • Review navigation, permissions and stored data.
-            • Flag changes that need a device test or a new native build.
+            Use this project’s own tools to update dependencies to compatible stable versions. Do not upgrade the Expo SDK.
+            Run the available checks. Fix regressions without weakening checks. Summarise the changes and results.
             """
         }
     }
@@ -54,7 +52,7 @@ enum Preset: String, Codable, CaseIterable {
     }
 }
 
-struct ReviewPrompts: Codable, Equatable {
+struct MaintenancePrompts: Codable, Equatable {
     var react: String?
     var expo: String?
 
@@ -75,8 +73,12 @@ struct ReviewPrompts: Codable, Equatable {
         }
     }
 
-    static func valid(_ text: String) -> Bool {
-        text.utf8.count <= 2000 && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    static func validPreview(_ text: String) -> Bool {
+        valid(text, limit: 8192) && validText(text)
+    }
+
+    static func valid(_ text: String, limit: Int = 2000) -> Bool {
+        text.utf8.count <= limit && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             && text.unicodeScalars.allSatisfy {
                 [9, 10, 13].contains($0.value) || ($0.value >= 32 && $0.value != 127)
             }
@@ -86,6 +88,7 @@ struct ReviewPrompts: Codable, Equatable {
 struct ProjectTarget {
     let repo: String
     let preset: Preset
+    let prompt: String
 
     init?(_ project: Project, preferences: Preferences) {
         guard preferences.projects.contains(project), let preset = project.preset, preset != .local,
@@ -94,5 +97,7 @@ struct ProjectTarget {
 
         self.repo = repo
         self.preset = preset
+        let base = preferences.prompts?[preset] ?? preset.prompt
+        prompt = [base, project.notes].compactMap { $0 }.joined(separator: "\n\n")
     }
 }

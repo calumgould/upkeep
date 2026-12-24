@@ -1,13 +1,12 @@
 import SwiftUI
 
 struct ProjectList: View {
-    let projects: [Project]
-    let status: AutomationStatus
+    let model: Dashboard
     @Binding var path: [Page]
 
     var body: some View {
-        let list = RowList(items: projects) { project in
-            let summary = status.latest(for: project)?.outcome.title ?? project.preset?.title ?? "Local folder"
+        let list = RowList(items: model.projects) { project in
+            let summary = model.latest(for: project)?.title ?? project.preset?.title ?? "Local folder"
 
             Button {
                 path.append(.project(project))
@@ -34,7 +33,7 @@ struct ProjectList: View {
             .accessibilityElement(children: .combine)
         }
 
-        if projects.count <= 5 {
+        if model.projects.count <= 5 {
             list
         } else {
             ScrollView { list }.frame(height: 292)

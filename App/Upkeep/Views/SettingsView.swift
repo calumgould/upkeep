@@ -3,8 +3,9 @@ import SwiftUI
 
 struct SettingsView: View {
     let model: Dashboard
-    let editPrompts: () -> Void
+    @Binding var path: [Page]
     @State private var status = SMAppService.mainApp.status
+    @State private var activationObserver: NotificationCenter.ObservationToken?
     @State private var error: String?
 
     var body: some View {
@@ -26,16 +27,12 @@ struct SettingsView: View {
         .padding(14)
         .card()
 
-        Button(action: editPrompts) {
-            HStack {
-                Label("Review Prompts", systemImage: "text.bubble").font(.headline)
-                Spacer()
-                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
-            }
-            .padding(14)
-            .card()
+        VStack(spacing: 0) {
+            settingsButton(.piModels, symbol: "cpu")
+            Divider()
+            settingsButton(.prompts, symbol: "text.bubble")
         }
-        .buttonStyle(HoverStyle())
+        .card()
         .disabled(model.preferences == nil || !model.canSwitch || model.choosingLocation)
 
         VStack(alignment: .leading, spacing: 10) {
@@ -69,18 +66,15 @@ struct SettingsView: View {
         .padding(14)
         .card()
 
-        DisclosureGroup("Maintenance tools") {
-            VStack(spacing: 8) {
-                LabeledContent("Repositories", value: "GitHub CLI")
-                LabeledContent("Isolated checks", value: "Docker Desktop")
-                LabeledContent("Review", value: "Pi · Codex")
-                Text("The reviewer receives dependency changes, check results and your guidance.")
-                    .font(.callout).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            .padding(.top, 8)
+        VStack(alignment: .leading, spacing: 0) {
+            settingsButton(.checkSetup, symbol: "checkmark.circle")
+                .disabled(!model.canStart)
+
+            Text("Checks your GitHub sign-in online. All other checks run locally.")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .padding([.horizontal, .bottom], 12)
         }
-        .padding(14)
         .card()
 
         VStack(alignment: .leading, spacing: 12) {
@@ -109,10 +103,29 @@ struct SettingsView: View {
         }
         .padding(14)
         .card()
-        .onAppear { status = SMAppService.mainApp.status }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+        .onAppear {
             status = SMAppService.mainApp.status
+            activationObserver = NotificationCenter.default.addObserver(
+                for: NSApplication.DidBecomeActiveMessage.self
+            ) { [status = $status] _ in
+                status.wrappedValue = SMAppService.mainApp.status
+            }
         }
+        .onDisappear { activationObserver = nil }
+    }
+
+    private func settingsButton(_ page: Page, symbol: String) -> some View {
+        Button {
+            path.append(page)
+        } label: {
+            HStack {
+                Label(page.title, systemImage: symbol).font(.headline)
+                Spacer()
+                Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+            }
+            .padding(12)
+        }
+        .buttonStyle(HoverStyle())
     }
 
     private func setLogin(_ enabled: Bool) {

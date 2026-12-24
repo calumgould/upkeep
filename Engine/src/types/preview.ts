@@ -1,0 +1,72 @@
+import { resolve } from 'node:path'
+
+import { z } from 'zod'
+
+export const ownerName = z.string().regex(/^(?!.*--)[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?$/i)
+
+const id = z
+  .string()
+  .regex(/^[a-z0-9][a-z0-9._-]{0,99}$/i)
+  .refine(
+    (value) =>
+      !value.includes('..') && !/^(personal|credentials|auth|secrets|enabled)$/i.test(value)
+  )
+
+export const repositoryName = z
+  .string()
+  .regex(/^[a-z0-9._-]{1,100}$/i)
+  .refine((name) => name !== '.' && name !== '..' && !/\.git$/i.test(name))
+
+const profile = z
+  .string()
+  .refine(
+    (path) => path !== '/' && path === resolve(path) && path.isWellFormed() && !/\p{Cc}/u.test(path)
+  )
+
+const reportID = z.string().regex(/^[a-f0-9]{64}$/)
+
+const text = z
+  .string()
+  .refine((value) => value.trim() !== '' && !/[\u0000\p{Bidi_Control}]/u.test(value))
+
+const target = { project: id, owner: ownerName, repo: repositoryName }
+
+export const providerID = z.string().regex(/^[a-z0-9][a-z0-9._-]{0,99}$/)
+
+export const modelID = z
+  .string()
+  .max(512)
+  .regex(/^[a-z0-9~][a-z0-9@._~+-]*(?:[/:][a-z0-9@~][a-z0-9@._~+-]*)*$/i)
+  .refine((value) => !/:(?:off|minimal|low|medium|high|xhigh|max)$/i.test(value))
+
+export const thinking = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
+
+export const request = z.discriminatedUnion('action', [
+  z.strictObject({ action: z.literal('piModels') }),
+  z.strictObject({ action: z.literal('checkSetup') }),
+  z.strictObject({ action: z.literal('githubOwner') }),
+  z.strictObject({ action: z.literal('repositories') }),
+  z.strictObject({ action: z.literal('status'), profile }),
+  z.strictObject({ action: z.literal('details'), profile, id: reportID }),
+  z.strictObject({
+    action: z.literal('preview'),
+    profile,
+    ...target,
+    provider: providerID,
+    model: modelID,
+    thinking,
+    preset: z.enum(['react', 'expo']),
+    prompt: text.refine((value) => Buffer.byteLength(value) <= 8192),
+  }),
+])
+
+export const report = z.object({
+  ...target,
+  id: reportID,
+  date: z.int().positive().max(253402300799999),
+  summary: text.max(4096),
+  outcome: z.enum(['preview', 'blocked', 'archived']),
+})
+
+export type Preview = Extract<z.infer<typeof request>, { action: 'preview' }>
+export type Report = z.infer<typeof report>

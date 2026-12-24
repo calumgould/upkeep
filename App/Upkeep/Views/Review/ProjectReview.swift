@@ -11,7 +11,7 @@ struct ProjectReview: View {
                 HStack {
                     Text(preset.title).font(.headline)
                     Spacer()
-                    Button("Preview Updates…") { path.append(.check(project)) }
+                    Button("Preview Updates…") { path.append(.preview(project)) }
                         .disabled(!model.canStart || model.target(for: project) == nil)
                 }
 
@@ -27,7 +27,7 @@ struct ProjectReview: View {
             .card()
         }
 
-        if let report = model.automation.latest(for: project) {
+        if let report = model.latest(for: project) {
             MaintenanceRow(report: report) { path.append(.maintenance(report)) }
         }
 

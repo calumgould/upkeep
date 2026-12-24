@@ -19,8 +19,11 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
     }
 
     let model = Dashboard(service: .bundled)
-    var path: [Page] = []
+    private(set) var path: [Page] = []
+    private var confirmingDiscard = false
+
     private let popover = NSPopover()
+    @ObservationIgnored private var windowObserver: NotificationCenter.ObservationToken?
     @ObservationIgnored private lazy var item = NSStatusBar.system.statusItem(
         withLength: NSStatusItem.variableLength
     )
@@ -31,8 +34,8 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
         button?.action = #selector(click)
         button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
-        @Bindable var menu = self
-        let panel = Panel(model: model, path: $menu.path, close: closePanel)
+        let navigation = Binding(get: { self.path }, set: navigate)
+        let panel = Panel(model: model, path: navigation, close: closePanel)
         let host = NSHostingController(rootView: panel)
         host.sizingOptions = [.preferredContentSize]
         popover.contentViewController = host
@@ -40,17 +43,44 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
 
         // A transient popover can consume the click that should open the status menu.
         popover.behavior = .applicationDefined
-        NotificationCenter.default.addObserver(
-            self,
-            selector: #selector(windowDidResignKey),
-            name: NSWindow.didResignKeyNotification,
-            object: nil
-        )
+        windowObserver = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) {
+            [weak self] message in
+            guard let self, message.window === popover.contentViewController?.view.window,
+                message.window.attachedSheet == nil, !confirmingDiscard
+            else { return }
 
-        model.startMonitoring()
+            closePanel()
+        }
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        canPerform(.quit) && canLeavePrompt() ? .terminateNow : .terminateCancel
+    }
+
+    func navigate(_ next: [Page]) {
+        guard next != path, !model.previewing, canLeavePrompt() else { return }
+
+        path = next
+        model.hasPromptEdits = false
+    }
+
+    private func canLeavePrompt() -> Bool {
+        guard model.hasPromptEdits else { return true }
+
+        guard !confirmingDiscard else { return false }
+
+        confirmingDiscard = true
+        defer { confirmingDiscard = false }
+
+        NSApp.activate()
+        let alert = NSAlert()
+        alert.messageText = "Discard your prompt changes?"
+        alert.addButton(withTitle: "Keep Editing")
+        alert.addButton(withTitle: "Discard Changes").hasDestructiveAction = true
+        return alert.runModal() == .alertSecondButtonReturn
+    }
 
     func updateStatus() {
         item.button?.image = model.mark.image
@@ -81,14 +111,6 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
         if model.canStart { Task { await model.refresh() } }
     }
 
-    @objc private func windowDidResignKey(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === popover.contentViewController?.view.window,
-            window.attachedSheet == nil
-        else { return }
-
-        closePanel()
-    }
-
     func closePanel() {
         popover.performClose(nil)
     }
@@ -116,12 +138,9 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
     private func canPerform(_ command: Command) -> Bool {
         if command == .refresh { return model.canStart && !model.refreshing }
 
-        guard model.canSwitch, !model.choosingLocation else { return false }
+        guard model.canSwitch, !model.choosingLocation, !confirmingDiscard else { return false }
 
-        switch path.last {
-        case .prompts, .setup, .check, .schedule: return false
-        default: return command == .quit || model.profile != nil
-        }
+        return command == .quit || model.profile != nil
     }
 
     @objc private func selectCommand(_ sender: NSMenuItem) {
@@ -133,7 +152,7 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
 
         switch command {
         case .history, .settings:
-            path = [command == .history ? .history : .settings]
+            navigate([command == .history ? .history : .settings])
             showPanel()
         case .refresh:
             Task { await model.refresh() }

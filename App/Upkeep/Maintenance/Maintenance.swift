@@ -1,22 +1,29 @@
 import Foundation
 import Security
+import Subprocess
+import System
 
 enum Maintenance {
     static let home = FileManager.default.homeDirectoryForCurrentUser
     private static let serviceDirectory = Bundle.main.bundleURL.appending(path: "Contents/Resources/Maintenance")
 
     static func validScripts(in directory: URL) -> Bool {
-        let names = ["codex.mjs", "index.mjs"]
-
         guard (try? LocalFile.directory(directory)) != nil,
             let files = try? FileManager.default.contentsOfDirectory(atPath: directory.path),
-            Set(files) == Set(names)
+            files.sorted() == ["index.mjs", "workspace.mjs"]
         else { return false }
 
-        return names.allSatisfy { LocalFile.isRegular(directory.appending(path: $0), bundled: true) }
+        return files.allSatisfy { LocalFile.isRegular(directory.appending(path: $0), bundled: true) }
     }
 
     @concurrent static func service(_ request: Data, cancellable: Bool) async throws -> (Data, Int32) {
+        if cancellable { return try await verifiedService(request) }
+
+        // Keep the preview and its cleanup independent of cancellation in the calling view.
+        return try await Task { try await verifiedService(request) }.value
+    }
+
+    private static func verifiedService(_ request: Data) async throws -> (Data, Int32) {
         var code: SecStaticCode?
         let flags = SecCSFlags(rawValue: kSecCSStrictValidate)
 
@@ -30,134 +37,80 @@ enum Maintenance {
         }
 
         let node = try await NodeDiscovery(home: home).find(version: version)
-        return try await callService(request, node: node) { process in
-            guard cancellable else { return try await run(process) }
-
-            return try await withTaskCancellationHandler {
-                try Task.checkCancellation()
-                return try await run(process, cancellable: true)
-            } onCancel: {
-                if process.isRunning { process.terminate() }
-            }
-        }
+        return try await callService(request, node: node)
     }
 
-    private static func process(_ executable: URL, _ arguments: [String]) -> Process {
-        let child = Process()
-        child.executableURL = executable
-        child.arguments = arguments
-        child.environment = ["HOME": home.path, "LANG": "en_US.UTF-8", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin"]
-        child.currentDirectoryURL = URL(filePath: "/")
-        child.standardInput = FileHandle.nullDevice
-        child.standardOutput = FileHandle.nullDevice
-        child.standardError = FileHandle.nullDevice
-        return child
+    private static func configuration(_ node: URL, arguments: Arguments) -> Configuration {
+        Configuration(
+            executable: .path(FilePath(node.path)),
+            arguments: arguments,
+            environment: .custom([
+                "HOME": home.path, "LANG": "en_US.UTF-8", "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+            ]),
+            workingDirectory: "/"
+        )
     }
 
     private static func version(_ node: URL) async throws -> String {
-        let child = process(node, ["--version"])
-        let output = Pipe()
-        child.standardOutput = output
-        async let response = readOutput(output.fileHandleForReading, limit: 64)
+        try await withThrowingTaskGroup(of: String.self) { group in
+            group.addTask {
+                let result = try await Subprocess.run(
+                    configuration(node, arguments: ["--version"]),
+                    output: .data(limit: 64)
+                )
 
-        do {
-            guard try await run(child, timeout: 5) == 0, let text = String(data: await response, encoding: .utf8),
-                text.last == "\n"
-            else { throw ServiceError.node }
+                guard result.terminationStatus.isSuccess,
+                    let text = String(data: result.standardOutput, encoding: .utf8), text.last == "\n"
+                else { throw ServiceError.node }
 
-            return String(text.dropLast())
-        } catch {
-            try? output.fileHandleForWriting.close()
-            throw ServiceError.node
+                return String(text.dropLast())
+            }
+            group.addTask {
+                try await Task.sleep(for: .seconds(5))
+                throw ServiceError.node
+            }
+            defer { group.cancelAll() }
+
+            guard let version = try await group.next() else { throw ServiceError.node }
+
+            return version
         }
     }
 
-    private static func readOutput(_ file: FileHandle, limit: Int) async -> Data {
-        await withCheckedContinuation { continuation in
-            DispatchQueue.global(qos: .utility).async {
-                var data = Data()
-
-                do {
-                    while let chunk = try file.read(upToCount: 8192), !chunk.isEmpty {
-                        if data.count <= limit { data.append(chunk) }
-                    }
-                } catch {
-                    try? file.close()
-                    data.removeAll()
-                }
-
-                continuation.resume(returning: data.count <= limit ? data : Data())
-            }
-        }
-    }
-
-    private static func run(_ process: Process, timeout: TimeInterval? = nil, cancellable: Bool = false)
-        async throws -> Int32
-    {
-        try await withCheckedThrowingContinuation { continuation in
-            process.terminationHandler = { child in
-                continuation.resume(returning: child.terminationReason == .exit ? child.terminationStatus : -1)
-            }
-
-            do {
-                try process.run()
-
-                if cancellable && Task.isCancelled && process.isRunning { process.terminate() }
-            } catch {
-                process.terminationHandler = nil
-                continuation.resume(throwing: error)
-                return
-            }
-
-            if let timeout {
-                DispatchQueue.global().asyncAfter(deadline: .now() + timeout) {
-                    if process.isRunning { process.terminate() }
-                }
-            }
-        }
-    }
-
-    static func callService(
-        _ bytes: Data,
-        node: URL,
-        launch: @Sendable (Process) async throws -> Int32
-    ) async throws -> (Data, Int32) {
+    static func callService(_ bytes: Data, node: URL) async throws -> (Data, Int32) {
+        try Task.checkCancellation()
         let script = serviceDirectory.appending(path: "index.mjs")
-        let process = process(node, [script.path, "--app"])
         let input = Pipe()
-        let output = Pipe()
-        process.standardInput = input
-        process.standardOutput = output
+        let reader = input.fileHandleForReading
         let writer = input.fileHandleForWriting
 
+        // A child that closes stdin early must not send SIGPIPE to the app.
         guard fcntl(writer.fileDescriptor, F_SETNOSIGPIPE, 1) == 0 else { throw ServiceError.response }
 
-        async let response = readOutput(output.fileHandleForReading, limit: 8_388_608)
-        async let send: Void = writeInput(bytes, to: writer)
-        let status: Int32
-
         do {
-            status = try await launch(process)
-        } catch {
-            try? input.fileHandleForReading.close()
-            try? output.fileHandleForWriting.close()
+            let result = try await Subprocess.run(
+                configuration(node, arguments: [script.path, "--app"]),
+                input: .fileDescriptor(
+                    FileDescriptor(rawValue: reader.fileDescriptor),
+                    closeAfterSpawningProcess: false
+                ),
+                output: .data(limit: 8_388_608),
+                error: .discarded
+            ) { _ in
+                try reader.close()
+                defer { try? writer.close() }
+                try writer.write(contentsOf: bytes)
+            }
+
+            guard case .exited(let status) = result.terminationStatus else { throw ServiceError.response }
+
+            return (result.standardOutput, status)
+        } catch let error as SubprocessError where error.code == .spawnFailed || error.code == .executableNotFound
+        {
             throw ServiceError.node
-        }
-
-        try? input.fileHandleForReading.close()
-        try? output.fileHandleForWriting.close()
-
-        do {
-            try await send
         } catch {
+            try Task.checkCancellation()
             throw ServiceError.response
         }
-
-        return (await response, status)
-    }
-
-    @concurrent private static func writeInput(_ data: Data, to file: FileHandle) async throws {
-        defer { try? file.close() }
-        try file.write(contentsOf: data)
     }
 }

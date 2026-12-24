@@ -1,0 +1,253 @@
+import Foundation
+import Testing
+
+private let project = Project(
+    id: "sample",
+    name: "Sample",
+    preset: .react,
+    repository: "app",
+    notes: "Check forms."
+)
+private let pi = PiSelection(model: PiModel(provider: "example", model: "vendor/chat"), thinking: .high)
+private let reportID = String(repeating: "c", count: 64)
+private let report =
+    #"{"id":"\#(reportID)","project":"sample","repo":"app","owner":"example","date":1800000000000,"outcome":"preview","summary":"Check forms."}"#
+private let status = #"{"reports":[\#(report)]}"#
+private let details = #"{"report":\#(report),"markdown":"Check forms.","diff":"-old\n+new"}"#
+
+private actor Fixture {
+    private var responses: [String]
+    private(set) var requests: [Data] = []
+
+    init(_ responses: [String]) { self.responses = responses }
+
+    func exchange(_ data: Data, cancellable: Bool) async throws -> (Data, Int32) {
+        let request = try JSONSerialization.jsonObject(with: data) as? [String: Any]
+        #expect(cancellable == (request?["action"] as? String == "repositories"))
+
+        guard !responses.isEmpty else {
+            Issue.record("Unexpected maintenance request")
+            throw ServiceError.response
+        }
+
+        requests.append(data)
+        return (Data(responses.removeFirst().utf8), 0)
+    }
+}
+
+private func runFixture(_ script: String, input: Data = Data()) async throws -> (Data, Int32) {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let node = root.appending(path: "fixture node")
+    try Data("#!/bin/sh\nset -eu\n\(script)\n".utf8).write(to: node)
+    try #require(chmod(node.path, 0o700) == 0)
+
+    return try await Maintenance.callService(input, node: node)
+}
+
+@Test func serviceUsesOnlyBundledArgumentsAndClosedJSONInput() async throws {
+    let input = Data(#"{"action":"githubOwner"}"#.utf8)
+    let (output, status) = try await runFixture(
+        #"""
+        [ "$#" = 2 ] && [ "$2" = --app ] || exit 2
+        [ "$PWD" = / ] && [ "$LANG" = en_US.UTF-8 ] && [ "$PATH" = /usr/bin:/bin:/usr/sbin:/sbin ] || exit 2
+        if env | cut -d= -f1 | grep -Evq '^(HOME|LANG|PATH|PWD|SHLVL|_)$'; then exit 2; fi
+        echo 'diagnostic' >&2
+        printf '%s\n' "$1" "$HOME"
+        cat
+        exit 1
+        """#,
+        input: input
+    )
+
+    let script = Bundle.main.bundleURL.appending(path: "Contents/Resources/Maintenance/index.mjs")
+    #expect(output == Data("\(script.path)\n\(Maintenance.home.path)\n".utf8) + input)
+    #expect(status == 1)
+}
+
+@Test func serviceRejectsOversizedOutputAndEarlyInputClosure() async throws {
+    await #expect(throws: ServiceError.response) {
+        try await runFixture("head -c 8388609 /dev/zero")
+    }
+
+    await #expect(throws: ServiceError.response) {
+        try await runFixture("exit 0", input: Data(repeating: 1, count: 1_048_576))
+    }
+}
+
+@Test func repositoryDiscoveryUsesOneCancellableRequest() async throws {
+    let fixture = Fixture([#"{"owner":"example","repositories":["app","auth"]}"#])
+    let client = MaintenanceClient(exchange: fixture.exchange)
+    let result = try await client.repositories()
+
+    #expect(result.owner == "example")
+    #expect(result.names == ["app", "auth"])
+    let requests = try await fixture.requests.map { try JSONDecoder().decode([String: String].self, from: $0) }
+    #expect(requests == [["action": "repositories"]])
+}
+
+@Test func repositoryDiscoveryRejectsAnInvalidOwner() async throws {
+    let response = #"{"owner":"bad/owner","repositories":["valid"]}"#
+    let client = MaintenanceClient(exchange: Fixture([response]).exchange)
+    await #expect(throws: ServiceError.response) { try await client.repositories() }
+}
+
+@Test func cancellationDiscardsLateRepositoryResults() async throws {
+    let client = MaintenanceClient { _, cancellable in
+        #expect(cancellable)
+        withUnsafeCurrentTask { $0?.cancel() }
+        return (Data(#"{"owner":"example","repositories":["app"]}"#.utf8), 0)
+    }
+    let reading = Task { try await client.repositories() }
+    await #expect(throws: CancellationError.self) { try await reading.value }
+}
+
+@MainActor @Test func profileOverridesPiDefaultsWithoutFallingBackWhenTheSelectionDisappears() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let dashboard = try dashboardWithProfile(root: root)
+    let response = #"""
+        {"models":[{"provider":"example","model":"vendor/chat","thinkingLevels":["low","high"]},
+                   {"provider":"other","model":"vendor/chat","thinkingLevels":["off"]}],
+         "defaultModel":{"provider":"other","model":"vendor/chat"},"defaultThinkingLevel":"medium"}
+        """#
+    let fixture = Fixture([response])
+    let catalog = try await MaintenanceClient(exchange: fixture.exchange).piModels()
+    let preferences = try #require(dashboard.preferences)
+    let selected = try #require(catalog.selection(for: preferences))
+    #expect(selected.model.provider == "other" && selected.thinking == .off)
+    let missing = PiModels(models: catalog.models, defaultModel: nil, defaultThinkingLevel: .medium)
+    #expect(missing.selection(for: preferences) == nil)
+
+    try dashboard.savePi(model: pi.model, thinking: .max)
+
+    let saved = try #require(Dashboard(root: root).preferences)
+    #expect(saved.piThinking == .max)
+    #expect(missing.selection(for: saved) == pi)
+    #expect(catalog.selection(for: Preferences(piModel: pi.model)) == pi)
+
+    let changed = PiModels(
+        models: catalog.models.filter { $0.identity == selected.model },
+        defaultModel: selected.model,
+        defaultThinkingLevel: .low
+    )
+    #expect(changed.selection(for: saved) == nil)
+
+    try dashboard.savePi(model: nil, thinking: nil)
+    #expect(Dashboard(root: root).preferences == preferences)
+}
+
+@MainActor @Test func previewSendsOnlyTheConfirmedPromptAndTargetThenRefreshesHistory() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let profile = try Profile.create(at: root.appending(path: "Profile")).saving(Preferences(projects: [project]))
+    let fixture = Fixture([#"{"reports":[]}"#, #"{"report":\#(report)}"#, status, details])
+    let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
+    try await model.select(profile)
+    let prompt = String(repeating: "é", count: 4096)
+
+    let result = try #require(await model.preview(project, owner: "example", prompt: prompt, pi: pi))
+    #expect(model.latest(for: project) == result)
+    #expect(try Profile.open(profile.folder).preferences == profile.preferences)
+    let loaded = try await model.service.details(profile, report: result)
+    #expect(loaded.diff == "-old\n+new")
+
+    let requests = try await fixture.requests.map { try JSONDecoder().decode([String: String].self, from: $0) }
+    let refresh = ["action": "status", "profile": profile.folder.path]
+    #expect(
+        requests == [
+            refresh,
+            [
+                "action": "preview", "profile": profile.folder.path, "project": "sample", "repo": "app",
+                "preset": "react", "owner": "example", "prompt": prompt,
+                "provider": "example", "model": "vendor/chat", "thinking": "high",
+            ],
+            refresh,
+            ["action": "details", "profile": profile.folder.path, "id": reportID],
+        ]
+    )
+}
+
+@Test func previewRejectsInvalidPromptsChangedProfilesAndMismatchedResults() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let profile = try Profile.create(at: root.appending(path: "Profile")).saving(Preferences(projects: [project]))
+    let fixture = Fixture([#"{"report":\#(report)}"#])
+    let client = MaintenanceClient(exchange: fixture.exchange)
+
+    for prompt in ["   ", String(repeating: "é", count: 4097), "bad\0text", "bad\u{200E}text"] {
+        await #expect(throws: ServiceError.changed) {
+            try await client.preview(profile, project: project, owner: "example", prompt: prompt, pi: pi)
+        }
+    }
+
+    await #expect(throws: ServiceError.response) {
+        try await client.preview(profile, project: project, owner: "another", prompt: "Test", pi: pi)
+    }
+
+    _ = try profile.saving(Preferences())
+    await #expect(throws: ServiceError.changed) {
+        try await client.preview(profile, project: project, owner: "example", prompt: "Test", pi: pi)
+    }
+    #expect(await fixture.requests.count == 1)
+}
+
+@MainActor @Test func historyMatchesTheProjectAndClearsOnProfileSwitchEvenWhenRefreshFails() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let fixture = Fixture([status, "{}", "{}", status.replacing("preview", with: "blocked")])
+    let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
+    let profile = try Profile.create(at: root.appending(path: "Profile")).saving(Preferences(projects: [project]))
+    try await model.select(profile)
+    let latest = try #require(model.latest(for: project))
+    var changed = project
+    changed.repository = "other"
+    #expect(model.latest(for: changed) == nil)
+
+    await model.refresh()
+    #expect(model.statusIssue != nil && model.reports == [latest])
+    try model.save(changed)
+    try model.remove(changed)
+    #expect(model.projects.isEmpty && model.reports == [latest])
+
+    try await model.select(Profile.create(at: root.appending(path: "Other")))
+    #expect(model.statusIssue != nil && model.reports.isEmpty)
+
+    await model.refresh()
+    #expect(model.statusIssue == nil && model.reports.first?.outcome == .blocked)
+}
+
+@Test func serviceRejectsAmbiguousOrMismatchedReports() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let profile = try Profile.create(at: root.appending(path: "Profile"))
+
+    for reply in [
+        #"{"reports":[],"error":"failed"}"#, #"{"reports":[],"error":null}"#,
+        #"{"reports":[\#(report),\#(report)]}"#, status.replacing(reportID, with: "../other"),
+        status.replacing("preview", with: "review"), status + "log",
+    ] {
+        let client = MaintenanceClient { _, _ in (Data(reply.utf8), 0) }
+        await #expect(throws: ServiceError.response) { try await client.reports(in: profile) }
+    }
+
+    let fixture = Fixture([
+        status, details.replacing("example", with: "other"), #"{"report":\#(report),"markdown":"Done"}"#,
+    ])
+    let client = MaintenanceClient(exchange: fixture.exchange)
+    let summary = try #require(try await client.reports(in: profile).first)
+    await #expect(throws: ServiceError.response) { try await client.details(profile, report: summary) }
+    #expect(try await client.details(profile, report: summary).diff == nil)
+
+    for (body, code) in [
+        (#"{"owner":"example","error":"Failed"}"#, Int32(1)), (#"{"owner":"example"}"#, 1),
+        (#"{"error":"Failed"}"#, 0), (#"{"error":"Failed"}"#, 2), (#"{"error":"\u0000"}"#, 1),
+        (#"{"error":"\#(String(repeating: "é", count: 513))"}"#, 1),
+    ] {
+        let invalid = MaintenanceClient { _, _ in (Data(body.utf8), code) }
+        await #expect(throws: ServiceError.response) { try await invalid.githubOwner() }
+    }
+
+    let failed = MaintenanceClient { _, _ in (Data(#"{"error":"Check GitHub CLI."}"#.utf8), 1) }
+    await #expect(throws: ServiceError.message("Check GitHub CLI.")) { try await failed.githubOwner() }
+}

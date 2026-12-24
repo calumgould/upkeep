@@ -5,9 +5,10 @@ extension Dashboard {
     convenience init(root: URL) {
         self.init(
             root: root,
-            service: AutomationClient(hasState: { false }) { _, _ in
-                Issue.record("A profile test tried to start maintenance.")
-                throw ServiceError.response
+            service: MaintenanceClient { data, _ in
+                let request = try JSONDecoder().decode([String: String].self, from: data)
+                #expect(request["action"] == "status")
+                return (Data(#"{"reports":[]}"#.utf8), 0)
             }
         )
     }
@@ -94,12 +95,12 @@ func temporaryFolder() throws -> URL {
     try model.save(project)
 
     #expect(throws: ProjectError.duplicateFolder) { try model.save(Project(name: "Duplicate", path: root.path)) }
-    #expect(throws: ProjectError.invalid) { try model.save(Project(name: "Empty")) }
+    #expect(throws: ProjectError.source) { try model.save(Project(name: "Empty")) }
     #expect(throws: ProjectError.folder) { try model.save(Project(name: "Bad", path: "/tmp/../bad")) }
 
     for id in ["../other", "a/b", "personal", "CREDENTIALS", "--option", "a\0b", "foo?bar"] {
         #expect(throws: ProjectError.invalid) {
-            try model.save(Project(id: id, name: "Unsafe", repository: "sample"))
+            try model.save(Project(id: id, name: "Unsafe", preset: .react, repository: "sample"))
         }
     }
 
@@ -110,6 +111,29 @@ func temporaryFolder() throws -> URL {
     let reopened = Dashboard(root: root)
     #expect(reopened.profile == nil && reopened.profileUnavailable)
     #expect(try Data(contentsOf: file) == fake)
+}
+
+@MainActor @Test func folderlessProjectsNeedPreviewSettingsOnlyWhenAddedOrEdited() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    var project = Project(name: "Shop", repository: "shop")
+    let profile = try Profile.create(at: root.appending(path: "Sample"))
+    var store = ProfileStore(root: root)
+    try store.remember(profile.saving(Preferences(projects: [project])))
+    let model = Dashboard(root: root)
+
+    #expect(model.projects == [project])
+    #expect(throws: ProjectError.source) { try model.save(project) }
+    #expect(throws: ProjectError.source) {
+        try model.save(Project(name: "Other", preset: .local, repository: "other"))
+    }
+    #expect(throws: ProjectError.source) {
+        try model.save(Project(name: "Other", preset: .expo, repository: "  "))
+    }
+
+    project.preset = .react
+    try model.save(project)
+    #expect(Dashboard(root: root).projects == [project])
 }
 
 @MainActor @Test func neverAdoptsExistingFoldersOrUnapprovedExternalLocations() throws {

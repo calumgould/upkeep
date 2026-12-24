@@ -1,0 +1,293 @@
+import assert from 'node:assert/strict'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import test from 'node:test'
+
+import { piSummary } from '#src/agents/pi'
+import { eligible, repositories } from '#src/integrations/github'
+import { checkProject, details, history, saveReport } from '#src/storage/reports'
+import { request, type Preview } from '#src/types/preview'
+
+const preview: Preview = {
+  action: 'preview',
+  owner: 'example',
+  repo: 'shop',
+  project: 'store',
+  preset: 'react',
+  profile: '/fixture',
+  prompt: 'Update dependencies.',
+  provider: 'example',
+  model: 'group/chat',
+  thinking: 'medium',
+}
+
+test('only explicit previews of a named repository can start work', () => {
+  assert.deepEqual(request.parse(preview), preview)
+
+  for (const fields of [
+    { action: 'enable' },
+    { action: 'approve' },
+    { action: 'trial' },
+    { policy: 'automatic' },
+    { provider: '--model' },
+    { model: undefined },
+    { model: '--help' },
+    { model: 'group/chat:high' },
+    { model: 'group/*' },
+    { thinking: 'auto' },
+    { repo: 'another/shop' },
+    { repo: '../shop' },
+    { repo: '.' },
+    { repo: '..' },
+    { repo: 'app\nname' },
+    { repo: 'app\\name' },
+    { repo: 'app.GIT' },
+    { prompt: ' ' },
+    { prompt: 'é'.repeat(4097) },
+  ]) {
+    assert(!request.safeParse({ ...preview, ...fields }).success)
+  }
+})
+
+test('GitHub names and project IDs have different rules', () => {
+  for (const name of [
+    'personal',
+    'Credentials',
+    'auth',
+    'secrets',
+    'enabled',
+    '.github',
+    '_app',
+    '-app',
+    'app..name',
+  ]) {
+    assert(request.safeParse({ ...preview, repo: name }).success)
+    assert(!request.safeParse({ ...preview, project: name }).success)
+  }
+})
+
+const owner = { type: 'User' as const, login: 'example', id: 123 }
+
+const repository = (name: string) => ({
+  owner,
+  name,
+  full_name: `example/${name}`,
+  default_branch: 'main',
+  fork: false,
+  archived: false,
+  disabled: false,
+})
+
+test('GitHub results must belong to the same account and use main', () => {
+  const repo = repository('shop')
+  assert(eligible(owner, repo))
+
+  for (const change of [
+    { owner: { ...owner, id: 456 } },
+    { full_name: 'other/shop' },
+    { default_branch: 'dev' },
+    { fork: true },
+    { archived: true },
+  ]) {
+    assert(!eligible(owner, { ...repo, ...change }))
+  }
+})
+
+test('browsing accepts exactly 2,000 raw results and rejects overflow before filtering', () => {
+  const rows = Array.from({ length: 2000 }, (_, index) => repository(`app-${index}`))
+
+  const read = (endpoint: string) => {
+    if (endpoint === 'user') {
+      return owner
+    }
+
+    const page = Number(new URLSearchParams(endpoint.split('?')[1]).get('page'))
+
+    return rows.slice((page - 1) * 100, page * 100)
+  }
+
+  assert(rows[99])
+  rows[99].fork = true
+
+  assert.deepEqual(repositories(read), {
+    owner: 'example',
+    repositories: rows.filter((row) => !row.fork).map((row) => row.name),
+  })
+
+  rows.push({ ...repository('overflow'), archived: true })
+  assert.throws(() => repositories(read), /Too many repositories/)
+})
+
+test('browsing rejects repeated names, account switches and invalid later pages', () => {
+  const first = Array.from({ length: 100 }, (_, index) => repository(`app-${index}`))
+
+  for (const last of [[repository('APP-0')], [{ name: 'invalid' }]]) {
+    const replies = [owner, first, last, owner]
+    assert.throws(() => repositories(() => replies.shift()))
+  }
+
+  for (const changed of [
+    { ...owner, login: 'other' },
+    { ...owner, id: 456 },
+  ]) {
+    const replies = [owner, first, [], changed]
+    assert.throws(() => repositories(() => replies.shift()), /account changed/)
+  }
+})
+
+test('a failed command can be repaired, but incomplete runs and host tools cannot report success', () => {
+  const tool = { type: 'tool_execution_end', toolName: 'workspace', isError: false }
+
+  const reply = {
+    type: 'message_end',
+    message: {
+      role: 'assistant',
+      provider: preview.provider,
+      model: preview.model,
+      stopReason: 'stop',
+      content: [
+        { type: 'thinking', thinking: 'private' },
+        { type: 'text', text: 'Fixed.' },
+      ],
+    },
+  }
+
+  const done = { type: 'agent_settled', aborted: false }
+
+  const stream = (...events: unknown[]) => events.map((event) => JSON.stringify(event)).join('\n')
+  const summary = (output: string) => piSummary(output, preview)
+
+  assert.deepEqual(
+    summary(stream({ ...tool, isError: true }, tool, { type: 'turn_end' }, reply, done)),
+    { summary: 'Fixed.', thinkingLevel: undefined }
+  )
+
+  const actual = { ...reply, message: { ...reply.message, thinkingLevel: 'low' } }
+
+  assert.deepEqual(summary(stream(tool, actual, done)), { summary: 'Fixed.', thinkingLevel: 'low' })
+
+  assert.throws(() => summary(stream({ ...tool, isError: true }, reply, done)))
+  assert.throws(() => summary(stream(tool, { ...tool, isError: 'false' }, reply, done)))
+
+  for (const change of [
+    { provider: 'other' },
+    { model: 'other' },
+    { stopReason: 'length' },
+    { thinkingLevel: 'private' },
+    { content: [{ type: 'text', text: 1 }] },
+  ]) {
+    const last = { ...reply, message: { ...reply.message, ...change } }
+    assert.throws(() => summary(stream(tool, reply, last, done)))
+  }
+
+  assert.throws(() => summary(stream(reply, done)))
+  assert.throws(() => summary(stream(tool, reply)))
+  assert.throws(() => summary(stream(tool, reply, { ...done, aborted: true })))
+  assert.throws(() => summary(stream({ ...tool, toolName: 'bash' }, reply, done)))
+})
+
+test('reports stay in the selected profile and old proposals have no approval controls', (t) => {
+  const profile = mkdtempSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  t.after(() => rmSync(profile, { recursive: true, force: true }))
+
+  const root = join(profile, 'reports')
+  mkdirSync(root, { mode: 0o700 })
+
+  const target = { ...preview, profile }
+  const project = { id: target.project, repository: target.repo, preset: target.preset }
+
+  writeFileSync(
+    join(profile, 'Upkeep.json'),
+    JSON.stringify({ format: 'Upkeep-1', projects: [project] })
+  )
+
+  checkProject(target)
+  assert.throws(() => checkProject({ ...target, repo: 'changed' }))
+
+  const saved = saveReport(target, 'preview', 'Update', 'Changed.', '+new')
+
+  const id = 'b'.repeat(64)
+  const folder = join(root, `maintenance-${id}`)
+  mkdirSync(folder)
+
+  writeFileSync(
+    join(folder, 'report.json'),
+    JSON.stringify({ ...saved, date: 1, id, outcome: 'review', grant: 'old', hash: 'old' })
+  )
+
+  symlinkSync(join(profile, 'Upkeep.json'), join(folder, 'report.md'))
+
+  assert.deepEqual(history(profile), [saved, { ...saved, date: 1, id, outcome: 'archived' }])
+
+  assert.deepEqual(details(profile, saved.id), {
+    report: saved,
+    markdown: 'Changed.',
+    diff: '+new',
+  })
+
+  assert.throws(() => details(profile, id))
+})
+
+test('only details require an expected diff, including previews saved without a flag', (t) => {
+  const profile = mkdtempSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  t.after(() => rmSync(profile, { recursive: true, force: true }))
+
+  mkdirSync(join(profile, 'reports'), { mode: 0o700 })
+
+  const target = { ...preview, profile }
+  const saved = saveReport(target, 'preview', 'Update', 'Changed.', '+new')
+
+  const folder = join(profile, 'reports', `preview-${saved.id}`)
+  rmSync(join(folder, 'change.diff'))
+
+  assert.deepEqual(history(profile), [saved])
+  assert.throws(() => details(profile, saved.id), /changes .* unavailable/)
+
+  writeFileSync(
+    join(folder, 'report.json'),
+    JSON.stringify({ ...saved, summary: 'Changes proposed' })
+  )
+
+  assert.throws(() => details(profile, saved.id), /changes .* unavailable/)
+
+  const unchanged = saveReport(target, 'preview', 'No changes found', 'Up to date.', '')
+  assert.equal(details(profile, unchanged.id).diff, undefined)
+
+  const blocked = saveReport(target, 'blocked', 'Preview failed', 'Check your sign-in.')
+
+  writeFileSync(join(profile, 'reports', `preview-${blocked.id}`, 'change.diff'), '+partial')
+  assert.equal(details(profile, blocked.id).diff, undefined)
+})
+
+test('history and details choose the same readable summary for colliding IDs', (t) => {
+  const profile = mkdtempSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  t.after(() => rmSync(profile, { recursive: true, force: true }))
+
+  const root = join(profile, 'reports')
+  mkdirSync(root, { mode: 0o700 })
+
+  const saved = saveReport({ ...preview, profile }, 'preview', 'Update', 'Current.')
+
+  const archive = join(root, `maintenance-${saved.id}`)
+  const older = { ...saved, summary: 'Earlier report', outcome: 'current' }
+
+  mkdirSync(archive)
+  writeFileSync(join(archive, 'report.json'), JSON.stringify(older))
+  writeFileSync(join(archive, 'report.md'), 'Earlier.')
+
+  assert.deepEqual(history(profile), [saved])
+  assert.equal(details(profile, saved.id).markdown, 'Current.')
+
+  const folder = join(root, `preview-${saved.id}`)
+  writeFileSync(join(folder, 'report.json'), JSON.stringify({ ...saved, id: 'd'.repeat(64) }))
+
+  const archived = { ...older, outcome: 'archived' }
+  assert.deepEqual(history(profile), [archived])
+
+  assert.deepEqual(details(profile, saved.id), {
+    report: archived,
+    markdown: 'Earlier.',
+    diff: undefined,
+  })
+})

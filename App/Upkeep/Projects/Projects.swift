@@ -9,14 +9,22 @@ struct Project: Identifiable, Hashable, Codable {
     var repository: String?
     var notes: String?
 
-    mutating func chooseFolder(_ folder: URL, adding: Bool) throws {
+    var hasSource: Bool {
+        if path != nil { return true }
+
+        guard let preset, Preset.previewable.contains(preset), let repository else { return false }
+
+        return !repository.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    mutating func chooseFolder(_ folder: URL, adding: Bool, presetChosen: Bool = false) throws {
         guard folder.isFileURL, let directory = Self.directory(at: folder.path) else { throw ProjectError.folder }
 
         path = directory.path
 
         if adding && name.isEmpty { name = directory.lastPathComponent }
 
-        if adding || preset == nil { preset = Preset.detect(in: directory) }
+        if preset == nil || (adding && !presetChosen) { preset = Preset.detect(in: directory) }
     }
 
     static func validPath(_ path: String) -> Bool {
@@ -38,11 +46,13 @@ struct Project: Identifiable, Hashable, Codable {
     }
 
     static func validRepository(_ name: String) -> Bool {
-        name.utf8.allSatisfy { $0 < 128 } && validID(name) && !name.lowercased().hasSuffix(".git")
+        name.wholeMatch(of: /[A-Za-z0-9._-]{1,100}/) != nil && name != "." && name != ".."
+            && !name.lowercased().hasSuffix(".git")
     }
 
     static func validID(_ id: String) -> Bool {
-        id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,99}/) != nil && !id.contains("..")
+        id.utf8.allSatisfy { $0 < 128 } && id.wholeMatch(of: /[A-Za-z0-9][A-Za-z0-9._-]{0,99}/) != nil
+            && !id.contains("..")
             && !["personal", "credentials", "auth", "secrets", "enabled"].contains(id.lowercased())
     }
 }
@@ -54,12 +64,13 @@ enum ProjectError: String, LocalizedError {
     case duplicateFolder = "This folder is already on the dashboard."
     case repository = "Enter a repository name without the owner, a URL or a .git suffix."
     case duplicateRepository = "Another project uses this repository."
+    case source = "Choose a local folder or enter a GitHub repository and select a React or Expo project type."
     case guidance = "Use plain text up to 2,000 UTF-8 bytes per field."
     case invalid = "Upkeep can’t read this profile. Choose a folder with a valid Upkeep.json file."
     case create = "Choose a new folder name on this Mac."
     case busy = "Finish the current action before you change profiles."
     case save = "Upkeep couldn’t save your settings. Check folder access or reopen the profile."
-    case logo = "Choose a PNG or JPEG up to 4 MB, or a simple SVG up to 512 KB. Use at most 4096 pixels per side."
+    case logo = "Choose a PNG or JPEG up to 4 MB. Use at most 4096 pixels per side."
 
     var errorDescription: String? { rawValue }
 }
@@ -68,7 +79,9 @@ struct Preferences: Codable, Equatable {
     var format = "Upkeep-1"
     var projects: [Project] = []
     var editor: Editor?
-    var prompts: ReviewPrompts?
+    var prompts: MaintenancePrompts?
+    var piModel: PiModel?
+    var piThinking: ThinkingLevel?
 
     func validate() throws {
         var ids = Set<String>()
@@ -76,11 +89,17 @@ struct Preferences: Codable, Equatable {
         var paths = Set<String>()
         var repositories = Set<String>()
 
-        guard Preset.reviewable.compactMap({ prompts?[$0] }).allSatisfy(ReviewPrompts.valid) else {
+        guard Preset.previewable.compactMap({ prompts?[$0] }).allSatisfy({ MaintenancePrompts.valid($0) }) else {
             throw ProjectError.guidance
         }
 
         guard format == "Upkeep-1" else { throw ProjectError.invalid }
+
+        if let piModel {
+            guard validText(piModel.provider), piModel.provider.utf8.count <= 100,
+                validText(piModel.model), piModel.model.utf8.count <= 512
+            else { throw ProjectError.invalid }
+        }
 
         if let editor {
             guard Project.validPath(editor.path), editor.path.lowercased().hasSuffix(".app"),
@@ -102,7 +121,7 @@ struct Preferences: Codable, Equatable {
                 }
             }
 
-            guard project.notes.map(ReviewPrompts.valid) != false else { throw ProjectError.guidance }
+            if let notes = project.notes, !MaintenancePrompts.valid(notes) { throw ProjectError.guidance }
 
             let name = project.name.trimmingCharacters(in: .whitespacesAndNewlines)
 

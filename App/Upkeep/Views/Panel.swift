@@ -3,25 +3,23 @@ import SwiftUI
 enum Page: Hashable {
     case history
     case project(Project)
-    case automation
-    case schedule
-    case setup(Project)
+    case preview(Project)
     case maintenance(ReportSummary)
     case settings
+    case checkSetup
     case prompts
-    case check(Project)
+    case piModels
 
     var title: String {
         switch self {
         case .history: "History"
         case .project(let project): project.name
-        case .automation: "Automation"
-        case .schedule: "Schedule"
-        case .setup: "Set Up Automation"
+        case .preview: "Preview Updates"
         case .maintenance: "Maintenance Report"
         case .settings: "Settings"
-        case .prompts: "Review Prompts"
-        case .check: "Preview updates?"
+        case .checkSetup: "Check Setup"
+        case .prompts: "Maintenance Prompts"
+        case .piModels: "Pi Model"
         }
     }
 }
@@ -30,15 +28,6 @@ struct Panel: View {
     let model: Dashboard
     @Binding var path: [Page]
     let close: () -> Void
-
-    private var showsRefresh: Bool {
-        guard model.activity == nil, !model.choosingEditor, model.showingRefresh else { return false }
-
-        switch path.last {
-        case nil, .project, .history, .automation: return true
-        default: return false
-        }
-    }
 
     var body: some View {
         VStack(spacing: 14) {
@@ -60,47 +49,62 @@ struct Panel: View {
 
                 Spacer()
 
-                if showsRefresh {
-                    ActivityIndicator("Checking reports and automation")
+                if model.profile != nil && (path.isEmpty || path.last == .history) {
+                    if model.refreshing {
+                        ActivityIndicator("Refreshing reports")
+                    } else {
+                        IconButton(title: "Refresh Reports", symbol: "arrow.clockwise") {
+                            Task { await model.refresh() }
+                        }
+                        .disabled(!model.canStart)
+                    }
                 }
 
                 if !path.isEmpty {
                     IconButton(title: "Dashboard", symbol: "square.grid.2x2") { path = [] }
                         .keyboardShortcut("1")
+                } else if model.profile != nil {
+                    IconButton(title: "History", symbol: "clock") { path.append(.history) }
+                    IconButton(title: "Settings", symbol: "gearshape") { path.append(.settings) }
+                        .disabled(!model.canStart)
                 }
             }
-            .disabled(model.activity != nil)
+            .disabled(model.previewing)
 
             Group {
                 switch path.last {
                 case nil where model.profile == nil: ProfileSetup(model: model)
                 case nil: DashboardView(model: model, path: $path)
-                case .history:
-                    RunHistoryView(model: model, path: $path)
+                case .history: RunHistoryView(model: model, path: $path)
                 case .maintenance(let report):
-                    MaintenanceReportView(model: model, report: report, path: $path).id(report)
+                    MaintenanceReportView(model: model, report: report).id(report)
                 case .project(let project):
                     ProjectReview(model: model, project: project, path: $path)
-                case .automation: AutomationView(model: model, path: $path)
-                case .schedule:
-                    ScheduleEditor(model: model, schedule: model.automation.schedule) { path.removeLast() }
-                case .setup(let project):
-                    AutomationSetup(model: model, project: project, preview: false, path: $path)
-                case .settings: SettingsView(model: model) { path.append(.prompts) }
+                case .preview(let project):
+                    if let target = model.target(for: project) {
+                        PreviewView(
+                            model: model,
+                            project: project,
+                            target: target,
+                            path: $path,
+                            prompt: target.prompt
+                        )
+                    }
+                case .settings: SettingsView(model: model, path: $path)
+                case .checkSetup: CheckSetupView(model: model)
+                case .piModels: PiModelSettings(model: model)
                 case .prompts:
-                    PromptEditor(model: model, prompts: model.preferences?.prompts ?? ReviewPrompts()) {
+                    PromptEditor(model: model, prompts: model.preferences?.prompts ?? MaintenancePrompts()) {
                         path.removeLast()
                     }
-                case .check(let project):
-                    AutomationSetup(model: model, project: project, preview: true, path: $path)
                 }
             }
-            .disabled(model.activity != nil)
+            .disabled(model.previewing)
 
-            if let activity = model.activity {
+            if model.previewing {
                 HStack {
-                    ActivityIndicator(activity)
-                    Text(activity).accessibilityHidden(true)
+                    ActivityIndicator(model.status)
+                    Text(model.status).accessibilityHidden(true)
                 }
             } else if let error = model.actionError {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -112,7 +116,7 @@ struct Panel: View {
         .background(.regularMaterial)
         .onChange(of: model.projects, initial: true) {
             switch path.last {
-            case .project(let project), .check(let project), .setup(let project):
+            case .project(let project), .preview(let project):
                 if !model.projects.contains(project) { path = [] }
             default: break
             }
@@ -124,7 +128,7 @@ struct Panel: View {
         .focusable()
         .focusEffectDisabled()
         .onExitCommand {
-            if path.isEmpty || model.activity != nil {
+            if path.isEmpty || model.previewing {
                 close()
             } else {
                 path.removeLast()
