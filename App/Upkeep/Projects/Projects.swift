@@ -66,10 +66,9 @@ enum ProjectError: String, LocalizedError {
     case duplicateRepository = "Another project uses this repository."
     case source = "Choose a local folder or enter a GitHub repository and select a React or Expo project type."
     case guidance = "Use plain text up to 2,000 UTF-8 bytes per field."
-    case invalid = "Upkeep can’t read this profile. Choose a folder with a valid Upkeep.json file."
-    case create = "Choose a new folder name on this Mac."
-    case busy = "Finish the current action before you change profiles."
-    case save = "Upkeep couldn’t save your settings. Check folder access or reopen the profile."
+    case invalid = "Upkeep can’t read the profile. Check Upkeep.json."
+    case create = "Upkeep couldn’t create the profile folder. Check folder access."
+    case save = "Upkeep couldn’t save your settings. Check folder access or restart Upkeep."
     case logo = "Choose a PNG or JPEG up to 4 MB. Use at most 4096 pixels per side."
 
     var errorDescription: String? { rawValue }

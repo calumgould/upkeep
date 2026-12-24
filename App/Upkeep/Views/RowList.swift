@@ -8,13 +8,13 @@ struct RowList<Item: Identifiable, Content: View>: View {
         VStack(spacing: 0) {
             ForEach(items) { item in
                 if item.id != items.first?.id {
-                    Divider().padding(.horizontal, 10)
+                    Divider().padding(.horizontal, Dimens.Spacing.row)
                 }
 
                 content(item)
             }
         }
-        .padding(4)
+        .padding(Dimens.Spacing.compact)
         .card()
     }
 }

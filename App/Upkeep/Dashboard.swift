@@ -16,44 +16,25 @@ final class Dashboard {
 
     @ObservationIgnored private var store: ProfileStore
     private(set) var profile: Profile?
-    private(set) var profileUnavailable = false
-    private(set) var generation = UUID()
-    var choosingLocation = false
-    var locationError: String?
+    var profileFolder: URL { store.folder }
     var preferences: Preferences? { profile?.preferences }
     var projects: [Project] { preferences?.projects ?? [] }
-    var canSwitch: Bool { draft == nil && !previewing && !choosingEditor }
-    var canStart: Bool { profile != nil && canSwitch && !choosingLocation }
+    var isBusy: Bool { draft != nil || previewing || choosingEditor }
+    var canStart: Bool { profile != nil && !isBusy }
+    var needsEditorApproval: Bool { preferences?.editor != nil && preferences?.editor != store.approvedEditor }
 
     init(root: URL = URL.applicationSupportDirectory.appending(path: "Upkeep"), service: MaintenanceClient) {
         self.service = service
         store = ProfileStore(root: root)
-
-        do {
-            profile = try store.restore()
-        } catch {
-            profileUnavailable = true
-        }
+        profile = try? store.load()
     }
 
-    func select(_ next: Profile) async throws {
-        guard canSwitch else { throw ProjectError.busy }
+    func retryProfile() async {
+        guard profile == nil else { return }
 
-        try store.remember(next)
-        profile = next
-        profileUnavailable = false
-        clearReports()
-        await refresh()
-    }
-
-    private func clearReports() {
-        generation = UUID()
-        reports = []
-        refreshing = false
-        statusIssue = nil
         actionError = nil
-        editorError = nil
-        locationError = nil
+        profile = try? store.load()
+        await refresh()
     }
 
     func save(_ project: Project) throws {
@@ -103,7 +84,12 @@ final class Dashboard {
     }
 
     func setEditor(_ editor: Editor?) throws {
-        try update { $0.editor = editor }
+        guard let preferences else { throw ProjectError.invalid }
+
+        try store.approve(editor)
+
+        if preferences.editor != editor { try update { $0.editor = editor } }
+
         editorError = nil
     }
 
@@ -112,24 +98,7 @@ final class Dashboard {
 
         var settings = profile.preferences
         change(&settings)
-        let next = try profile.saving(settings)
-
-        if ProfileSelection(profile) != ProfileSelection(next) {
-            do {
-                try store.remember(next)
-            } catch {
-                self.profile = try? next.saving(profile.preferences)
-
-                if self.profile == nil {
-                    profileUnavailable = true
-                    clearReports()
-                }
-
-                throw error
-            }
-        }
-
-        self.profile = next
+        self.profile = try profile.saving(settings)
     }
 
     var latestPreview: ReportSummary? { reports.first { $0.outcome != .archived } }
@@ -137,9 +106,7 @@ final class Dashboard {
     var status: String {
         if previewing { return "Previewing updates…" }
 
-        if profileUnavailable { return "Profile unavailable" }
-
-        if profile == nil { return "Choose a profile" }
+        if profile == nil { return "Profile unavailable" }
 
         if let statusIssue { return statusIssue }
 
@@ -151,7 +118,7 @@ final class Dashboard {
     var mark: MenuMark {
         if previewing { return .running }
 
-        if profileUnavailable || statusIssue != nil || latestPreview?.outcome == .blocked { return .issue }
+        if profile == nil || statusIssue != nil || latestPreview?.outcome == .blocked { return .issue }
 
         return .idle
     }
@@ -164,22 +131,14 @@ final class Dashboard {
         guard let profile, !refreshing else { return }
 
         refreshing = true
-        let current = generation
+        defer { refreshing = false }
 
         do {
-            let results = try await service.reports(in: profile)
-
-            guard generation == current else { return }
-
-            reports = results
+            reports = try await service.reports(in: profile)
             statusIssue = nil
         } catch {
-            guard generation == current else { return }
-
             statusIssue = (error as? ServiceError ?? .response).localizedDescription
         }
-
-        refreshing = false
     }
 
     func preview(_ project: Project, owner: String, prompt: String, pi: PiSelection) async -> ReportSummary? {

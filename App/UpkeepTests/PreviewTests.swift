@@ -105,7 +105,7 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
 @MainActor @Test func profileOverridesPiDefaultsWithoutFallingBackWhenTheSelectionDisappears() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let dashboard = try dashboardWithProfile(root: root)
+    let dashboard = Dashboard(root: root)
     let response = #"""
         {"models":[{"provider":"example","model":"vendor/chat","thinkingLevels":["low","high"]},
                    {"provider":"other","model":"vendor/chat","thinkingLevels":["off"]}],
@@ -143,7 +143,7 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     let profile = try Profile.create(at: root.appending(path: "Profile")).saving(Preferences(projects: [project]))
     let fixture = Fixture([#"{"reports":[]}"#, #"{"report":\#(report)}"#, status, details])
     let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
-    try await model.select(profile)
+    await model.refresh()
     let prompt = String(repeating: "é", count: 4096)
 
     let result = try #require(await model.preview(project, owner: "example", prompt: prompt, pi: pi))
@@ -192,13 +192,13 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     #expect(await fixture.requests.count == 1)
 }
 
-@MainActor @Test func historyMatchesTheProjectAndClearsOnProfileSwitchEvenWhenRefreshFails() async throws {
+@MainActor @Test func historyMatchesTheProjectAndSurvivesRefreshFailuresAndRemoval() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let fixture = Fixture([status, "{}", "{}", status.replacing("preview", with: "blocked")])
+    let fixture = Fixture([status, "{}", status.replacing("preview", with: "blocked")])
     let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
-    let profile = try Profile.create(at: root.appending(path: "Profile")).saving(Preferences(projects: [project]))
-    try await model.select(profile)
+    try model.save(project)
+    await model.refresh()
     let latest = try #require(model.latest(for: project))
     var changed = project
     changed.repository = "other"
@@ -209,9 +209,6 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     try model.save(changed)
     try model.remove(changed)
     #expect(model.projects.isEmpty && model.reports == [latest])
-
-    try await model.select(Profile.create(at: root.appending(path: "Other")))
-    #expect(model.statusIssue != nil && model.reports.isEmpty)
 
     await model.refresh()
     #expect(model.statusIssue == nil && model.reports.first?.outcome == .blocked)

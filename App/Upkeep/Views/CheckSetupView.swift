@@ -2,12 +2,22 @@ import SwiftUI
 
 struct CheckSetupView: View {
     let model: Dashboard
+    @Binding var path: [Page]
     @State private var started = false
     @State private var checks: SetupChecks?
     @State private var error: ServiceError?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        PanelHeader(path: $path) {
+            IconButton(title: "Check Again", symbol: "arrow.clockwise") {
+                started = false
+                checks = nil
+                error = nil
+            }
+            .disabled(checks == nil && error == nil)
+        }
+
+        VStack(alignment: .leading, spacing: Dimens.Spacing.medium) {
             if let checks {
                 row("Node.js", NodeDiscovery.supported(checks.node), checks.node)
 
@@ -36,13 +46,9 @@ struct CheckSetupView: View {
                 } else {
                     row("Pi model", false, checks.piError ?? "Choose an available model in Settings → Pi Model.")
                 }
-
-                Text("Upkeep checks the local Pi catalog. It doesn’t test your credentials with the provider.")
-                    .font(.callout).foregroundStyle(.secondary)
             } else if let error {
                 if error == .node {
                     row("Node.js", false, error.localizedDescription)
-                    Text("The other checks need Node 26.").foregroundStyle(.secondary)
                 } else {
                     Label(error.localizedDescription, systemImage: "exclamationmark.triangle")
                 }
@@ -51,6 +57,7 @@ struct CheckSetupView: View {
                     ActivityIndicator("Checking setup")
                     Text("Checking setup…")
                 }
+                .panelStatus()
                 .onAppear {
                     guard !started else { return }
 
@@ -61,16 +68,8 @@ struct CheckSetupView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(Dimens.Spacing.cardInset)
         .card()
-
-        if checks != nil || error != nil {
-            Button("Check Again") {
-                started = false
-                checks = nil
-                error = nil
-            }
-        }
     }
 
     private func imageStatus(_ checks: SetupChecks) -> String {
@@ -85,9 +84,9 @@ struct CheckSetupView: View {
                 .foregroundStyle(ready ? Color.green : Color.orange)
                 .accessibilityLabel(ready ? "Ready" : "Needs attention")
 
-            VStack(alignment: .leading, spacing: 2) {
-                Text(title).font(.headline)
-                Text(verbatim: detail).font(.callout).lineLimit(3).help(detail)
+            VStack(alignment: .leading, spacing: Dimens.Spacing.tight) {
+                Text(title).font(Typography.heading)
+                Text(verbatim: detail).font(Typography.detail).lineLimit(3).help(detail)
             }
         }
         .accessibilityElement(children: .combine)

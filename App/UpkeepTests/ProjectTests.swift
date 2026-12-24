@@ -24,71 +24,54 @@ func temporaryFolder() throws -> URL {
     return root
 }
 
-@MainActor func dashboardWithProfile(root: URL) throws -> Dashboard {
-    var store = ProfileStore(root: root)
-    try store.remember(Profile.create(at: root.appending(path: "First")))
-    return Dashboard(root: root)
-}
-
-@MainActor @Test func firstLaunchWaitsForAProfileAndRemembersTheChoice() async throws {
+@MainActor @Test func firstLaunchCreatesAPrivateProfileAndReopensIt() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let support = root.appending(path: "Support")
+    let support = root.appending(path: "Upkeep")
     let model = Dashboard(root: support)
-    await model.refresh()
+    let profile = try #require(model.profile)
 
-    #expect(model.profile == nil && !model.profileUnavailable)
-    #expect(model.mark == .idle && !model.canStart)
-    #expect(try FileManager.default.contentsOfDirectory(atPath: root.path).isEmpty)
+    #expect(profile.folder.path == support.appending(path: "Profile").path)
+    #expect(profile.preferences == Preferences())
+    #expect(model.mark == .idle && model.canStart)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: support.path) == ["Profile"])
 
-    let folder = root.appending(path: "Upkeep")
-    try await model.select(Profile.create(at: folder))
+    for directory in [support, profile.folder, profile.reports] {
+        let attributes = try FileManager.default.attributesOfItem(atPath: directory.path)
+        #expect(attributes[.posixPermissions] as? Int == 0o700)
+    }
 
-    #expect(model.preferences == Preferences())
-    #expect(try FileManager.default.contentsOfDirectory(atPath: support.path) == ["active-profile.json"])
-    #expect(Dashboard(root: support).profile?.folder.path == folder.path)
-
-    try FileManager.default.removeItem(at: folder)
-    let reopened = Dashboard(root: support)
-
-    #expect(reopened.profileUnavailable && reopened.mark == .issue)
-    #expect(!FileManager.default.fileExists(atPath: folder.path))
+    let project = Project(name: "Sample", path: root.path)
+    model.draft = project
+    #expect(!model.canStart)
+    try model.save(project)
+    model.draft = nil
+    #expect(model.canStart)
+    #expect(Dashboard(root: support).projects == [project])
 }
 
-@MainActor @Test func profileSwitchIsolatesProjectsAndEditorAndBlocksStaleDrafts() async throws {
+@MainActor @Test func legacySelectionAndOtherProfilesStayUntouched() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let model = try dashboardWithProfile(root: root)
-    let editor = Editor(path: "/Applications/Example.app", bundleID: "example.editor")
-    let project = Project(name: "Sample", path: root.path)
-    try model.setEditor(editor)
-    try model.save(project)
-    let original = try #require(model.profile)
-    let second = try Profile.create(at: root.appending(path: "Second"))
-    model.draft = project
+    let project = Project(name: "Other", path: root.path)
+    let old = try Profile.create(at: root.appending(path: "Other")).saving(Preferences(projects: [project]))
+    let selection = root.appending(path: "active-profile.json")
+    let data = try JSONEncoder().encode(["format": "Upkeep-selection-1", "folder": old.folder.path])
+    try data.write(to: selection)
 
-    await #expect(throws: ProjectError.busy) { try await model.select(second) }
+    let model = Dashboard(root: root)
+    #expect(model.preferences == Preferences())
+    try model.save(Project(name: "New", path: root.path))
 
-    model.draft = nil
-    try await model.select(second)
-    let reopened = Dashboard(root: root)
-
-    #expect(reopened.projects.isEmpty)
-    #expect(reopened.preferences?.editor == nil)
-    #expect(reopened.profile?.folder.path == second.folder.path)
-
-    try await reopened.select(original)
-    #expect(reopened.projects == [project])
-    #expect(await Editor.preferred(for: root, override: reopened.preferences?.editor) == editor)
-
-    try reopened.setEditor(nil)
-    #expect(Dashboard(root: root).preferences?.editor == nil)
+    #expect(try Data(contentsOf: selection) == data)
+    #expect(try Profile.open(old.folder).preferences == old.preferences)
+    #expect(Dashboard(root: root).projects == model.projects)
 }
 
 @MainActor @Test func invalidProjectsAndExternalEditsCannotOverwriteTheProfile() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let model = try dashboardWithProfile(root: root)
+    let model = Dashboard(root: root)
     let profile = try #require(model.profile)
     let fake = Data(#"{"format":"unknown"}"#.utf8)
     let project = Project(name: "Other", path: root.path)
@@ -109,7 +92,7 @@ func temporaryFolder() throws -> URL {
 
     #expect(throws: ProjectError.save) { try model.remove(project) }
     let reopened = Dashboard(root: root)
-    #expect(reopened.profile == nil && reopened.profileUnavailable)
+    #expect(reopened.profile == nil && reopened.mark == .issue && !reopened.canStart)
     #expect(try Data(contentsOf: file) == fake)
 }
 
@@ -117,9 +100,8 @@ func temporaryFolder() throws -> URL {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     var project = Project(name: "Shop", repository: "shop")
-    let profile = try Profile.create(at: root.appending(path: "Sample"))
-    var store = ProfileStore(root: root)
-    try store.remember(profile.saving(Preferences(projects: [project])))
+    let profile = try Profile.create(at: root.appending(path: "Profile"))
+    _ = try profile.saving(Preferences(projects: [project]))
     let model = Dashboard(root: root)
 
     #expect(model.projects == [project])
@@ -136,63 +118,82 @@ func temporaryFolder() throws -> URL {
     #expect(Dashboard(root: root).projects == [project])
 }
 
-@MainActor @Test func neverAdoptsExistingFoldersOrUnapprovedExternalLocations() throws {
+@MainActor @Test func incompleteProfileNeedsRepairBeforeRetry() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let profile = try Profile.create(at: root.appending(path: "Default"))
+    let folder = root.appending(path: "Profile")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
 
     let model = Dashboard(root: root)
-    #expect(model.profile == nil && !model.profileUnavailable)
-    #expect(throws: ProjectError.create) { try Profile.create(at: profile.folder) }
+    #expect(model.profile == nil && !model.canStart && model.mark == .issue)
+    #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).isEmpty)
 
-    var store = ProfileStore(root: root)
-    try store.remember(profile)
+    let project = Project(name: "Restored", path: root.path)
+    let data = try JSONEncoder().encode(Preferences(projects: [project]))
+    try data.write(to: folder.appending(path: "Upkeep.json"))
+    await model.retryProfile()
+    #expect(model.profile == nil)
+
+    let reports = folder.appending(path: "reports")
+    try FileManager.default.createDirectory(at: reports, withIntermediateDirectories: false)
+    await model.retryProfile()
+    #expect(model.projects == [project] && model.canStart && model.mark == .idle)
+}
+
+@MainActor @Test func refusesLinkedSupportProfileAndReportsFolders() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let manager = FileManager.default
+    let other = root.appending(path: "Other")
+    let link = root.appending(path: "Link")
+    try manager.createDirectory(at: other, withIntermediateDirectories: false)
+    try manager.createSymbolicLink(at: link, withDestinationURL: other)
+
+    #expect(Dashboard(root: link).profile == nil)
+    #expect(try manager.contentsOfDirectory(atPath: other.path).isEmpty)
+
+    let profile = try Profile.create(at: other.appending(path: "Profile"))
+    try manager.createSymbolicLink(at: root.appending(path: "Profile"), withDestinationURL: profile.folder)
+    #expect(Dashboard(root: root).profile == nil)
+
+    let reports = root.appending(path: "Reports")
+    try manager.moveItem(at: profile.reports, to: reports)
+    try manager.createSymbolicLink(at: profile.reports, withDestinationURL: reports)
+    #expect(Dashboard(root: other).profile == nil)
+}
+
+@MainActor @Test func changingTheEditorOutsideUpkeepRequiresFreshApproval() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = Dashboard(root: root)
     let editor = Editor(path: "/Applications/Example.app", bundleID: "example.editor")
-    _ = try profile.saving(Preferences(editor: editor))
-
+    try model.setEditor(editor)
     let reopened = Dashboard(root: root)
-    #expect(reopened.profile == nil && reopened.profileUnavailable)
+    #expect(!reopened.needsEditorApproval)
+    #expect(await Editor.preferred(for: root, override: reopened.preferences?.editor) == editor)
 
-    let link = root.appending(path: "Alias")
-    try FileManager.default.createSymbolicLink(at: link, withDestinationURL: profile.folder)
+    let other = Editor(path: "/Applications/Other.app", bundleID: "other.editor")
+    let profile = try #require(reopened.profile)
+    _ = try profile.saving(Preferences(editor: other))
+    let changed = Dashboard(root: root)
+    #expect(changed.needsEditorApproval)
 
-    #expect(throws: ProjectError.folder) { try Profile.open(link) }
+    try changed.setEditor(other)
+    #expect(!Dashboard(root: root).needsEditorApproval)
+    try changed.setEditor(nil)
+    #expect(Dashboard(root: root).preferences?.editor == nil)
 }
 
-@MainActor @Test func explicitSelectionCanReplaceOnlyUnchangedMalformedSettings() async throws {
+@MainActor @Test func staleEditorApprovalCannotOverwriteANewerChoice() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let file = root.appending(path: "active-profile.json")
-    try Data("{".utf8).write(to: file)
-    let model = Dashboard(root: root)
-    #expect(model.profile == nil && model.profileUnavailable)
-    #expect(model.mark == .issue)
+    let stale = Dashboard(root: root)
+    let editor = Editor(path: "/Applications/Example.app", bundleID: "example.editor")
+    try Dashboard(root: root).setEditor(editor)
 
-    let profile = try Profile.create(at: root.appending(path: "Example"))
-    try Data("changed".utf8).write(to: file)
-    await #expect(throws: ProjectError.save) { try await model.select(profile) }
-    #expect(try Data(contentsOf: file) == Data("changed".utf8))
-
+    #expect(throws: ProjectError.save) { try stale.setEditor(nil) }
     let reopened = Dashboard(root: root)
-    try await reopened.select(profile)
-    #expect(!reopened.profileUnavailable && reopened.mark == .idle)
-    #expect(Dashboard(root: root).profile?.folder.path == profile.folder.path)
-}
-
-@MainActor @Test func selectionConflictDoesNotLeaveAnUnapprovedEditorInTheProfile() throws {
-    let root = try temporaryFolder()
-    defer { try? FileManager.default.removeItem(at: root) }
-    let model = try dashboardWithProfile(root: root)
-    let folder = try #require(model.profile?.folder)
-    let selection = root.appending(path: "active-profile.json")
-    let other = Data("unrelated".utf8)
-    try other.write(to: selection)
-
-    #expect(throws: ProjectError.save) {
-        try model.setEditor(Editor(path: "/Applications/Example.app", bundleID: "example.editor"))
-    }
-    #expect(try Profile.open(folder).preferences.editor == nil)
-    #expect(try Data(contentsOf: selection) == other)
+    #expect(reopened.preferences?.editor == editor && !reopened.needsEditorApproval)
 }
 
 @Test func editorUsesRealSourceFilesBeforeManifestsAndSkipsLinks() throws {

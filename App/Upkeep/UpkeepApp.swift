@@ -25,7 +25,6 @@ struct UpkeepApp: App {
             NSApp.activate()
             openWindow(id: "project")
         }
-        .onChange(of: model.generation) { menu.navigate([]) }
         .onChange(of: model.status, initial: true) { menu.updateStatus() }
         .onChange(of: model.mark) { menu.updateStatus() }
         .commands {

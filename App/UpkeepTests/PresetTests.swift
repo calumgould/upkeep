@@ -51,10 +51,10 @@ import Testing
     }
 }
 
-@MainActor @Test func previewUsesTheSavedPromptOrDefaultWithProjectNotes() async throws {
+@MainActor @Test func previewUsesTheSavedPromptOrDefaultWithProjectNotes() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
-    let model = try dashboardWithProfile(root: root)
+    let model = Dashboard(root: root)
     let project = Project(
         name: "Sample",
         path: root.path,
@@ -100,8 +100,4 @@ import Testing
     let savedLocal = try #require(saved.projects.first)
     #expect(restored.target(for: savedLocal) == nil)
     #expect(restored.target(for: project) == nil)
-
-    let second = try Profile.create(at: root.appending(path: "Second"))
-    try await model.select(second)
-    #expect(model.preferences?.prompts == nil && model.projects.isEmpty)
 }

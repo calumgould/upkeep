@@ -138,7 +138,7 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
     private func canPerform(_ command: Command) -> Bool {
         if command == .refresh { return model.canStart && !model.refreshing }
 
-        guard model.canSwitch, !model.choosingLocation, !confirmingDiscard else { return false }
+        guard !model.isBusy, !confirmingDiscard else { return false }
 
         return command == .quit || model.profile != nil
     }

@@ -14,9 +14,9 @@ struct RepositoryBrowser: View {
     @State private var selection: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Dimens.Spacing.medium) {
             HStack {
-                Text("GitHub repositories").font(.headline)
+                Text("GitHub repositories").font(Typography.heading)
                 Spacer()
                 Text(verbatim: results.owner).foregroundStyle(.secondary).lineLimit(1)
             }
@@ -38,13 +38,20 @@ struct RepositoryBrowser: View {
                     } label: {
                         Text(verbatim: name)
                             .lineLimit(1).truncationMode(.middle)
-                            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+                            .frame(
+                                maxWidth: .infinity,
+                                minHeight: Dimens.Control.minimumHeight,
+                                alignment: .leading
+                            )
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                     .help(name)
                 }
-                .frame(height: CGFloat(min(results.names.count, 7)) * 32 + 16)
+                .frame(
+                    height: CGFloat(min(results.names.count, 7)) * Dimens.Layout.repositoryRowHeight
+                        + Dimens.Spacing.large
+                )
                 .overlay {
                     if filtered.isEmpty { Text("No matches").foregroundStyle(.secondary) }
                 }
@@ -63,8 +70,8 @@ struct RepositoryBrowser: View {
                 }
             }
         }
-        .padding(18)
-        .frame(width: 412)
+        .padding(Dimens.Spacing.extraLarge)
+        .frame(width: Dimens.Layout.browserWidth)
         .presentationSizing(.fitted)
     }
 

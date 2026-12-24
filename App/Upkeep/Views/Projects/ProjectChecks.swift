@@ -20,7 +20,7 @@ struct ProjectChecks: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Dimens.Spacing.row) {
             HStack {
                 Text("GitHub")
                 TextField(
@@ -50,7 +50,7 @@ struct ProjectChecks: View {
 
             if let browseError {
                 Label(browseError, systemImage: "exclamationmark.triangle")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .font(Typography.detail).fixedSize(horizontal: false, vertical: true)
             }
 
             HStack {
@@ -74,8 +74,10 @@ struct ProjectChecks: View {
                 }
             }
 
-            Text("For previews, choose a repository and a React or Expo type. Otherwise, choose a folder.")
-                .font(.callout).foregroundStyle(.secondary)
+            if !project.hasSource && project.repository != nil {
+                Text("Choose React or Expo, or link a local folder.")
+                    .font(Typography.detail).foregroundStyle(.secondary)
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
     }

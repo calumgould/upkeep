@@ -9,23 +9,11 @@ struct SettingsView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack {
-                SectionLabel("Profile")
-                Spacer()
-                Button("Create Profile…") { model.choose(.new) }
-                Button("Open Profile…") { model.choose(.open) }
-            }
-
-            if let profile = model.profile {
-                Text(profile.folder.path).lineLimit(1).truncationMode(.middle).help(profile.folder.path)
-            }
-
-            if let error = model.locationError { Text(error).foregroundStyle(.red) }
+        PanelHeader(path: $path) {
+            OpenFolderButton(title: "Open Profile Folder", folder: model.profileFolder, model: model)
+                .panelIcon("Open Profile Folder")
+                .disabled(!model.canStart)
         }
-        .disabled(!model.canSwitch || model.choosingLocation)
-        .padding(14)
-        .card()
 
         VStack(spacing: 0) {
             settingsButton(.piModels, symbol: "cpu")
@@ -33,13 +21,13 @@ struct SettingsView: View {
             settingsButton(.prompts, symbol: "text.bubble")
         }
         .card()
-        .disabled(model.preferences == nil || !model.canSwitch || model.choosingLocation)
+        .disabled(!model.canStart)
 
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Dimens.Spacing.row) {
             HStack {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: Dimens.Spacing.compact) {
                     SectionLabel("Editor")
-                    Text(model.preferences?.editor?.name ?? "macOS default").font(.headline).lineLimit(1)
+                    Text(model.preferences?.editor?.name ?? "macOS default").font(Typography.heading).lineLimit(1)
                 }
 
                 Spacer()
@@ -51,33 +39,19 @@ struct SettingsView: View {
                 Button("Choose…") { Task { await model.chooseEditor() } }
                     .accessibilityLabel("Choose Editor…")
             }
-            .disabled(model.choosingEditor || model.choosingLocation || model.preferences == nil)
-
-            Text(
-                model.preferences?.editor == nil
-                    ? "Upkeep uses the default app for a source file in each project."
-                    : "This editor opens all project folders in this profile."
-            )
-            .foregroundStyle(.secondary)
-            .fixedSize(horizontal: false, vertical: true)
+            .disabled(!model.canStart)
 
             if let error = model.editorError { Text(error).foregroundStyle(.red) }
         }
-        .padding(14)
+        .padding(Dimens.Spacing.cardInset)
         .card()
 
-        VStack(alignment: .leading, spacing: 0) {
-            settingsButton(.checkSetup, symbol: "checkmark.circle")
-                .disabled(!model.canStart)
+        settingsButton(.checkSetup, symbol: "checkmark.circle")
+            .disabled(!model.canStart)
+            .help("Contacts GitHub to check your sign-in")
+            .card()
 
-            Text("Checks your GitHub sign-in online. All other checks run locally.")
-                .font(.callout).foregroundStyle(.secondary)
-                .fixedSize(horizontal: false, vertical: true)
-                .padding([.horizontal, .bottom], 12)
-        }
-        .card()
-
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Dimens.Spacing.medium) {
             Toggle(
                 "Open Upkeep at login",
                 isOn: Binding(
@@ -89,9 +63,6 @@ struct SettingsView: View {
             .disabled(status == .requiresApproval || status == .notFound)
             .frame(maxWidth: .infinity, alignment: .leading)
 
-            Text("Opening Upkeep doesn’t start any checks.")
-                .foregroundStyle(.secondary)
-
             if status == .requiresApproval {
                 Text("Upkeep needs your approval to open at login.")
                 Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
@@ -101,7 +72,7 @@ struct SettingsView: View {
 
             if let error { Text(error).foregroundStyle(.red) }
         }
-        .padding(14)
+        .padding(Dimens.Spacing.cardInset)
         .card()
         .onAppear {
             status = SMAppService.mainApp.status
@@ -119,11 +90,11 @@ struct SettingsView: View {
             path.append(page)
         } label: {
             HStack {
-                Label(page.title, systemImage: symbol).font(.headline)
+                Label(page.title, systemImage: symbol).font(Typography.heading)
                 Spacer()
                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }
-            .padding(12)
+            .padding(Dimens.Spacing.medium)
         }
         .buttonStyle(HoverStyle())
     }
@@ -145,99 +116,33 @@ struct SettingsView: View {
     }
 }
 
-struct ProfileSetup: View {
+struct ProfileRecovery: View {
     let model: Dashboard
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text(model.profileUnavailable ? "Can’t open the saved profile" : "Choose a profile")
-                .font(.headline)
-
-            Text(
-                model.profileUnavailable
-                    ? "Open the profile again or choose another folder."
-                    : "Choose where to save your project list, settings and reports on this Mac."
-            )
-            .foregroundStyle(.secondary)
-
-            if let error = model.locationError { Text(error).foregroundStyle(.red) }
+        VStack(alignment: .leading, spacing: Dimens.Spacing.row) {
+            Text("Can’t open the profile").font(Typography.heading)
+            Text("Check Upkeep.json and the reports folder.")
 
             HStack {
-                Spacer()
-                let create = Button("Create Profile…") { model.choose(.new) }
-                let open = Button("Open Profile…") { model.choose(.open) }
-
-                if model.profileUnavailable {
-                    create
-                    open.buttonStyle(.borderedProminent)
+                if Project.directory(at: model.profileFolder.path) != nil {
+                    OpenFolderButton(title: "Open Profile Folder", folder: model.profileFolder, model: model)
                 } else {
-                    open
-                    create.buttonStyle(.borderedProminent)
+                    OpenFolderButton(
+                        title: "Open Upkeep Folder",
+                        folder: model.profileFolder.deletingLastPathComponent(),
+                        model: model
+                    )
                 }
+
+                Spacer()
+                Button("Try Again") { Task { await model.retryProfile() } }
+                    .buttonStyle(.borderedProminent)
             }
-            .disabled(!model.canSwitch || model.choosingLocation)
         }
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(Dimens.Spacing.cardInset)
         .card()
-    }
-}
-
-fileprivate extension Dashboard {
-    enum Location { case new, open }
-
-    func choose(_ location: Location) {
-        guard canSwitch, !choosingLocation else { return }
-
-        choosingLocation = true
-        locationError = nil
-
-        Task {
-            defer { choosingLocation = false }
-
-            do {
-                NSApp.activate()
-
-                if location == .new {
-                    let panel = NSSavePanel()
-                    panel.title = "New Profile"
-                    panel.prompt = "Create"
-                    panel.message = "Name a new folder for your profile."
-                    panel.nameFieldStringValue = "Upkeep"
-
-                    guard await panel.begin() == .OK, let url = panel.url else { return }
-
-                    try await select(Profile.create(at: url))
-                    return
-                }
-
-                let panel = NSOpenPanel()
-                panel.canChooseFiles = false
-                panel.canChooseDirectories = true
-                panel.canCreateDirectories = false
-                panel.resolvesAliases = false
-                panel.prompt = "Open Profile"
-                panel.message = "Choose the folder that contains Upkeep.json."
-
-                guard await panel.begin() == .OK, let url = panel.url else { return }
-
-                let next = try Profile.open(url)
-
-                if let editor = next.preferences.editor {
-                    let alert = NSAlert()
-                    alert.messageText = "Use this editor for the profile?"
-                    alert.informativeText = editor.path
-                    alert.addButton(withTitle: "Open Profile")
-                    alert.addButton(withTitle: "Cancel")
-
-                    guard alert.runModal() == .alertFirstButtonReturn else { return }
-                }
-
-                try await select(next)
-            } catch {
-                locationError = error.localizedDescription
-            }
-        }
     }
 }

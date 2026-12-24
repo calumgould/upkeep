@@ -9,7 +9,7 @@ enum ServiceError: LocalizedError, Equatable {
         case .node:
             "Upkeep couldn’t find a stable Node 26.x release. Install it with Homebrew, the Node installer or nvm."
         case .response: "Upkeep couldn’t confirm the result. Refresh before you try again."
-        case .changed: "The selection changed. Reopen the profile and check the project again."
+        case .changed: "The selection changed. Restart Upkeep and check the project again."
         case .message(let text): text
         }
     }

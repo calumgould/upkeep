@@ -1,9 +1,24 @@
 import SwiftUI
 
 extension View {
+    func panelIcon(_ title: String) -> some View {
+        labelStyle(.iconOnly)
+            .buttonStyle(.glass)
+            .buttonBorderShape(.circle)
+            .controlSize(.large)
+            .frame(width: Dimens.Control.iconButton, height: Dimens.Control.iconButton)
+            .help(title)
+    }
+
+    func panelStatus() -> some View {
+        multilineTextAlignment(.center)
+            .frame(maxWidth: .infinity, minHeight: Dimens.Layout.statusHeight)
+    }
+
     func card() -> some View {
-        background(.background.opacity(0.6), in: RoundedRectangle(cornerRadius: 15))
-            .overlay(RoundedRectangle(cornerRadius: 15).strokeBorder(.primary.opacity(0.09)))
+        let shape = RoundedRectangle(cornerRadius: Dimens.Radius.card)
+        return background(.background.opacity(0.6), in: shape)
+            .overlay(shape.strokeBorder(.primary.opacity(0.09)))
     }
 }
 
@@ -15,7 +30,7 @@ struct HoverStyle: ButtonStyle {
             .contentShape(Rectangle())
             .background(
                 .primary.opacity(configuration.isPressed ? 0.13 : hovering ? 0.07 : 0),
-                in: RoundedRectangle(cornerRadius: 11)
+                in: RoundedRectangle(cornerRadius: Dimens.Radius.row)
             )
             .onHover { hovering = $0 }
     }
@@ -34,18 +49,53 @@ struct ActivityIndicator: View {
     }
 }
 
+struct OpenFolderButton: View {
+    let title: String
+    let folder: URL
+    let model: Dashboard
+
+    var body: some View {
+        Button(title, systemImage: "folder") {
+            guard let directory = Project.directory(at: folder.path), NSWorkspace.shared.open(directory) else {
+                model.actionError = "Upkeep can’t open this folder. Check its location and permissions."
+                return
+            }
+
+            model.actionError = nil
+        }
+    }
+}
+
 struct IconButton: View {
     let title: String
     let symbol: String
+    var progress: String?
     let action: () -> Void
 
     var body: some View {
-        Button(title, systemImage: symbol, action: action)
-            .labelStyle(.iconOnly)
-            .buttonStyle(.glass)
-            .buttonBorderShape(.circle)
-            .controlSize(.large)
-            .help(title)
+        if let progress {
+            ActivityIndicator(progress)
+                .frame(width: Dimens.Control.iconButton, height: Dimens.Control.iconButton)
+                .glassEffect(.regular, in: .circle)
+        } else {
+            Button(title, systemImage: symbol, action: action)
+                .panelIcon(title)
+        }
+    }
+}
+
+struct RefreshReportsButton: View {
+    let model: Dashboard
+
+    var body: some View {
+        IconButton(
+            title: "Refresh Reports",
+            symbol: "arrow.clockwise",
+            progress: model.refreshing ? "Refreshing reports" : nil
+        ) {
+            Task { await model.refresh() }
+        }
+        .disabled(!model.canStart)
     }
 }
 
@@ -56,8 +106,8 @@ struct SectionLabel: View {
 
     var body: some View {
         Text(text.uppercased())
-            .font(.system(size: 10, weight: .bold))
-            .tracking(0.7)
+            .font(Typography.sectionLabel)
+            .tracking(Typography.sectionTracking)
             .foregroundStyle(.secondary)
             .accessibilityAddTraits(.isHeader)
     }

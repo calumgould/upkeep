@@ -8,9 +8,9 @@ struct PiModelSettings: View {
 
     var body: some View {
         if let preferences = model.preferences {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: Dimens.Spacing.row) {
                 HStack {
-                    SectionLabel(preferences.piModel == nil ? "Pi default" : "Profile model")
+                    SectionLabel(preferences.piModel == nil ? "Pi default" : "Selected model")
                     Spacer()
                     Button("Follow Pi") { save(nil, thinking: nil) }
                         .disabled(preferences.piModel == nil && preferences.piThinking == nil)
@@ -19,7 +19,7 @@ struct PiModelSettings: View {
 
                 if let catalog {
                     if let option = catalog.option(for: preferences) {
-                        Text(verbatim: option.identity.name).font(.headline)
+                        Text(verbatim: option.identity.name).font(Typography.heading)
 
                         let level = option.clamped(catalog.defaultThinkingLevel)
 
@@ -40,10 +40,10 @@ struct PiModelSettings: View {
                     } else if let saved = preferences.piModel {
                         Text("\(saved.name) is unavailable. Choose a model or follow Pi.")
                     } else {
-                        Text("Pi has no available default. Choose a model for this profile.")
+                        Text("Pi has no available default. Choose a model.")
                     }
                 } else if error == nil {
-                    ActivityIndicator("Loading Pi models").task { await load() }
+                    ActivityIndicator("Loading Pi models").panelStatus().task { await load() }
                 }
 
                 if let error {
@@ -52,13 +52,13 @@ struct PiModelSettings: View {
                 }
             }
             .fixedSize(horizontal: false, vertical: true)
-            .padding(14)
+            .padding(Dimens.Spacing.cardInset)
             .card()
 
             if let catalog {
                 if catalog.models.isEmpty {
                     Text("Sign in to a built-in provider in Pi, then reopen these settings.")
-                        .fixedSize(horizontal: false, vertical: true)
+                        .fixedSize(horizontal: false, vertical: true).panelStatus()
                 } else {
                     TextField("Search providers and models", text: $search).textFieldStyle(.roundedBorder)
                     let matches = catalog.models.filter {
@@ -66,8 +66,10 @@ struct PiModelSettings: View {
                     }
 
                     ScrollView {
-                        LazyVStack(spacing: 2) {
-                            if matches.isEmpty { Text("No matching models").foregroundStyle(.secondary) }
+                        LazyVStack(spacing: Dimens.Spacing.tight) {
+                            if matches.isEmpty {
+                                Text("No matching models").foregroundStyle(.secondary).panelStatus()
+                            }
 
                             ForEach(matches, id: \.identity) { option in
                                 let choice = option.identity
@@ -80,13 +82,13 @@ struct PiModelSettings: View {
                                         Spacer()
                                         if choice == preferences.piModel { Image(systemName: "checkmark") }
                                     }
-                                    .padding(8)
+                                    .padding(Dimens.Spacing.small)
                                 }
                                 .buttonStyle(HoverStyle())
                             }
                         }
                     }
-                    .frame(height: 214)
+                    .frame(height: Dimens.Layout.modelListHeight)
                     .card()
                 }
             }

@@ -6,16 +6,13 @@ struct ProjectButton: View {
     var project: Project?
 
     var body: some View {
-        Button {
+        IconButton(
+            title: project == nil ? "Add Project…" : "Edit Project…",
+            symbol: project == nil ? "plus" : "pencil"
+        ) {
             guard model.canStart else { return }
 
             model.draft = project ?? Project()
-        } label: {
-            if project == nil {
-                Label("Add Project…", systemImage: "plus")
-            } else {
-                Label("Edit Project…", systemImage: "pencil")
-            }
         }
         .keyboardShortcut(project == nil ? "n" : "e")
         .disabled(!model.canStart)
@@ -34,7 +31,7 @@ struct ProjectEditor: View {
     @Environment(\.dismissWindow) private var dismiss
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: Dimens.Spacing.large) {
             LabeledContent("Name") {
                 TextField("Project name", text: $project.name).textFieldStyle(.roundedBorder)
             }
@@ -42,9 +39,9 @@ struct ProjectEditor: View {
             ProjectChecks(model: model, project: $project, presetChosen: $presetChosen, error: $error)
             Divider()
 
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
                 HStack {
-                    Label("Project folder", systemImage: "folder").font(.headline)
+                    Label("Project folder", systemImage: "folder").font(Typography.heading)
                     Spacer()
                     Button("Choose Folder…") { choosingFolder = true }
                         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
@@ -54,9 +51,6 @@ struct ProjectEditor: View {
                         }
                         .fileDialogImportsUnresolvedAliases(true)
                         .fileDialogConfirmationLabel("Choose Folder")
-                        .fileDialogMessage(
-                            "Upkeep reads package.json to detect the project type. It doesn’t run your code."
-                        )
                 }
 
                 Text(project.path ?? "No folder selected")
@@ -72,7 +66,7 @@ struct ProjectEditor: View {
                     }
                     .fileDialogImportsUnresolvedAliases(true)
                     .fileDialogConfirmationLabel("Choose Logo")
-                    .fileDialogMessage("Choose a PNG or JPEG. Upkeep saves a small copy in your profile.")
+                    .fileDialogMessage("PNG or JPEG, up to 4 MB")
 
                 if project.logo != nil {
                     Button("Remove Logo") {
@@ -83,7 +77,7 @@ struct ProjectEditor: View {
             }
 
             if let preset = project.preset, preset != .local {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
                     SectionLabel("Project notes")
                     PromptField(
                         text: Binding(
@@ -115,8 +109,8 @@ struct ProjectEditor: View {
                     )
             }
         }
-        .padding(20)
-        .frame(width: 456)
+        .padding(Dimens.Spacing.extraLarge)
+        .frame(width: Dimens.Layout.editorWidth)
         .navigationTitle(adding ? "Add Project" : "Edit Project")
         .alert("Remove this project from Upkeep?", isPresented: $confirmingRemoval) {
             Button("Cancel", role: .cancel) {}

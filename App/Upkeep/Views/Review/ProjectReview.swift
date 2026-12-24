@@ -6,10 +6,26 @@ struct ProjectReview: View {
     @Binding var path: [Page]
 
     var body: some View {
+        PanelHeader(path: $path) {
+            ProjectButton(model: model, project: project)
+
+            if project.path != nil {
+                IconButton(
+                    title: "Open Local Folder in Editor",
+                    symbol: "arrow.up.right.square",
+                    progress: model.choosingEditor ? "Opening project" : nil
+                ) {
+                    Task { await model.openInEditor(project) }
+                }
+                .keyboardShortcut("o")
+                .disabled(!model.canStart)
+            }
+        }
+
         if let preset = project.preset, preset != .local {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: Dimens.Spacing.related) {
                 HStack {
-                    Text(preset.title).font(.headline)
+                    Text(preset.title).font(Typography.heading)
                     Spacer()
                     Button("Preview Updates…") { path.append(.preview(project)) }
                         .disabled(!model.canStart || model.target(for: project) == nil)
@@ -18,12 +34,12 @@ struct ProjectReview: View {
                 if let repository = project.repository {
                     Text("\(repository) · main").lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
                 } else {
-                    Text("Edit this project to add a GitHub repository.").foregroundStyle(.secondary)
+                    Text("Add a GitHub repository to preview updates.").foregroundStyle(.secondary)
                 }
             }
-            .font(.callout)
+            .font(Typography.detail)
             .fixedSize(horizontal: false, vertical: true)
-            .padding(12)
+            .padding(Dimens.Spacing.medium)
             .card()
         }
 
@@ -32,36 +48,15 @@ struct ProjectReview: View {
         }
 
         if let folder = project.path {
-            VStack(alignment: .leading, spacing: 8) {
-                Label("Local folder", systemImage: "folder").font(.headline)
+            VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
+                Label("Local folder", systemImage: "folder").font(Typography.heading)
                 Text(folder).lineLimit(2).truncationMode(.middle).help(folder)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(14)
+            .padding(Dimens.Spacing.cardInset)
             .card()
         }
 
-        HStack {
-            if project.path == nil {
-                Text("Edit to link a folder.").font(.callout).foregroundStyle(.secondary)
-            }
-
-            Spacer()
-            ProjectButton(model: model, project: project)
-
-            if project.path != nil {
-                if model.choosingEditor { ActivityIndicator("Opening project") }
-
-                Button("Open in Editor", systemImage: "arrow.up.right.square") {
-                    Task { await model.openInEditor(project) }
-                }
-                .buttonStyle(.borderedProminent)
-                .keyboardShortcut("o")
-                .disabled(model.choosingEditor)
-                .help("Open the local folder, not the proposed changes")
-            }
-        }
-
-        if let error = model.editorError { Text(error).font(.callout).foregroundStyle(.red) }
+        if let error = model.editorError { Text(error).font(Typography.detail).foregroundStyle(.red) }
     }
 }

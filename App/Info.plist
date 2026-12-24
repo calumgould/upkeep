@@ -10,6 +10,6 @@
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSUIElement</key><true/>
     <key>NSHighResolutionCapable</key><true/>
-    <key>NSDocumentsFolderUsageDescription</key><string>Upkeep saves your local profile, imports logos and reads your maintenance reports. It reads package.json to suggest checks and uses source files to find your default editor.</string>
+    <key>NSDocumentsFolderUsageDescription</key><string>Upkeep reads files in project folders you choose and imports your selected logos.</string>
 </dict>
 </plist>

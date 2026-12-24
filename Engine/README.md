@@ -1,12 +1,12 @@
 # Preview engine
 
-Use the [Mac app](../README.md) to start a preview. The engine handles one request at a time through standard input and output.
+Use the [Mac app](../README.md) to start a preview. The engine handles one request at a time through standard input and output. The app supplies the [profile folder](../README.md#profile-and-reports) for previews and report requests.
 
 For browsing, send `{"action":"repositories"}`. The engine checks the GitHub account ID and login before and after browsing. It returns `{owner, repositories}` for active, non-fork repositories the user owns with `main` as the default branch. If GitHub returns more than 2,000 repositories before filtering, the engine returns an error rather than a partial list.
 
 For model selection, send `{"action":"piModels"}`. The engine returns `models` as `{provider, model, thinkingLevels}` entries and `defaultThinkingLevel` (normally `medium`). It includes a `defaultModel` pair only if Pi’s saved provider and model match an available pair. The app applies profile overrides and confirms the exact `provider`, `model` and `thinking` values before sending a preview.
 
-**Check Setup** sends `{"action":"checkSetup"}` only on request. The engine returns the Node version (`node`) and separate results for `github`, `container` and `image`. It checks the installed Pi package version (`piVersion`) and returns the same `catalog` as `piModels` or a `piError`. The app checks the profile model or Pi default against that catalog. If Node 26 is missing, the app explains why it can’t run the other checks.
+**Check Setup** sends `{"action":"checkSetup"}` only on request. The engine returns the Node version (`node`) and separate results for `github`, `container` and `image`. It checks the installed Pi package version (`piVersion`) and returns the same `catalog` as `piModels` or a `piError`. The app checks the selected model or Pi default against that catalog. If Node 26 is missing, the app shows the Node installation instructions.
 
 The only network request for setup is `GET /user` via GitHub CLI. Upkeep reads `container system status --format json` and runs `container image inspect node:26-bookworm`. It doesn’t pull images, start containers, write to the profile, refresh Pi credentials or send a prompt.
 

@@ -11,15 +11,18 @@ struct PreviewView: View {
     @State private var error: String?
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: Dimens.Spacing.row) {
             if let owner {
-                Text(verbatim: "\(owner)/\(target.repo) · main").font(.headline).textSelection(.enabled)
+                Text(verbatim: "\(owner)/\(target.repo) · main").font(Typography.heading).textSelection(.enabled)
 
                 if let pi {
                     Text(verbatim: "Pi: \(pi.model.name) · Requested thinking: \(pi.thinking.rawValue)")
                         .textSelection(.enabled)
                 } else {
-                    Label("Choose an available Pi model in Settings.", systemImage: "exclamationmark.triangle")
+                    Label(
+                        model.preferences?.piModel == nil ? "No default Pi model" : "Pi model unavailable",
+                        systemImage: "exclamationmark.triangle"
+                    )
                 }
             } else if let error {
                 Label(error, systemImage: "exclamationmark.triangle")
@@ -28,6 +31,7 @@ struct PreviewView: View {
                     ActivityIndicator("Checking GitHub account and Pi model")
                     Text("Checking GitHub account and Pi model…")
                 }
+                .panelStatus()
                 .task { await load() }
             }
 
@@ -49,22 +53,16 @@ struct PreviewView: View {
             }
 
             Text(
-                "Only preview repositories you trust. Apple Container runs project code with network access but no host credentials."
-            )
-            Text(
-                "Pi may send your prompt, source code, commands and their output to the model. Upkeep never pushes changes."
+                "Only preview trusted repositories. Project code runs with network access. Pi may send your prompt, code, commands and output to the model."
             )
         }
-        .font(.callout)
+        .font(Typography.detail)
         .fixedSize(horizontal: false, vertical: true)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(14)
+        .padding(Dimens.Spacing.cardInset)
         .card()
 
-        HStack {
-            Spacer()
-            Button("Cancel", role: .cancel) { path.removeLast() }
-
+        if !model.previewing {
             if error != nil {
                 Button("Try Again") { error = nil }
             } else if owner != nil && pi == nil {

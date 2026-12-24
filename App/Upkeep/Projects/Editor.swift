@@ -73,7 +73,7 @@ struct Editor: Codable, Equatable {
 
 extension Dashboard {
     func openInEditor(_ project: Project) async {
-        guard !choosingEditor, !choosingLocation, projects.contains(project) else { return }
+        guard canStart, projects.contains(project) else { return }
 
         choosingEditor = true
         editorError = nil
@@ -82,6 +82,21 @@ extension Dashboard {
         guard let path = project.path, let folder = Project.directory(at: path) else {
             editorError = "Upkeep can’t find this folder. Choose Edit Project to link it again."
             return
+        }
+
+        if let editor = preferences?.editor, needsEditorApproval {
+            NSApp.activate()
+            let alert = NSAlert()
+            alert.messageText = "Use this editor for your projects?"
+            alert.informativeText = editor.path
+            alert.addButton(withTitle: "Use Editor")
+            alert.addButton(withTitle: "Cancel")
+
+            guard alert.runModal() == .alertFirstButtonReturn else { return }
+
+            remember(editor)
+
+            guard !needsEditorApproval else { return }
         }
 
         let preferred = await Editor.preferred(for: folder, override: preferences?.editor)
@@ -101,7 +116,7 @@ extension Dashboard {
     }
 
     func chooseEditor() async {
-        guard !choosingEditor, !choosingLocation else { return }
+        guard canStart else { return }
 
         choosingEditor = true
         editorError = nil
@@ -118,7 +133,6 @@ extension Dashboard {
         panel.canCreateDirectories = false
         panel.directoryURL = .applicationDirectory
         panel.prompt = "Choose Editor"
-        panel.message = "Choose an editor for the projects in this profile."
         NSApp.activate()
 
         guard await panel.begin() == .OK, let url = panel.url else { return nil }

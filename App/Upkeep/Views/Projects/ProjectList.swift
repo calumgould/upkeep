@@ -11,22 +11,22 @@ struct ProjectList: View {
             Button {
                 path.append(.project(project))
             } label: {
-                HStack(spacing: 10) {
+                HStack(spacing: Dimens.Spacing.row) {
                     ProjectIcon(project: project)
 
-                    VStack(alignment: .leading, spacing: 3) {
-                        Text(project.name).font(.system(size: 14, weight: .semibold))
+                    VStack(alignment: .leading, spacing: Dimens.Spacing.compact) {
+                        Text(project.name).font(Typography.projectName)
                         Text(summary)
-                            .font(.system(size: 12)).foregroundStyle(.secondary)
+                            .font(Typography.projectSummary).foregroundStyle(.secondary)
                     }
                     .lineLimit(1)
 
                     Spacer(minLength: 0)
 
-                    Image(systemName: "chevron.right").font(.caption.bold()).foregroundStyle(.tertiary)
+                    Image(systemName: "chevron.right").font(Typography.disclosure).foregroundStyle(.tertiary)
                 }
-                .padding(.horizontal, 9)
-                .frame(height: 56)
+                .padding(.horizontal, Dimens.Spacing.row)
+                .frame(height: Dimens.Layout.projectRowHeight)
                 .help("\(project.name) · \(summary)")
             }
             .buttonStyle(HoverStyle())
@@ -36,7 +36,7 @@ struct ProjectList: View {
         if model.projects.count <= 5 {
             list
         } else {
-            ScrollView { list }.frame(height: 292)
+            ScrollView { list }.frame(height: Dimens.Layout.projectListHeight)
         }
     }
 }
@@ -55,12 +55,12 @@ struct ProjectIcon: View {
             } else {
                 LinearGradient(colors: [.teal, .indigo], startPoint: .topLeading, endPoint: .bottomTrailing)
                 Text(project.name.prefix(1).uppercased())
-                    .font(.system(size: 21, weight: .heavy, design: .rounded))
+                    .font(Typography.projectInitial)
                     .foregroundStyle(.white)
             }
         }
-        .frame(width: 34, height: 34)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .frame(width: Dimens.Control.projectIcon, height: Dimens.Control.projectIcon)
+        .clipShape(RoundedRectangle(cornerRadius: Dimens.Radius.small))
         .accessibilityHidden(true)
     }
 }

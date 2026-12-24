@@ -37,7 +37,7 @@ const reports = (profile: string) => {
   const folder = join(profile, 'reports')
 
   if (!lstatSync(folder).isDirectory() || realpathSync(folder) !== folder) {
-    throw new PreviewError('Choose a reports folder without links.')
+    throw new PreviewError('Check that reports is a folder, not a link.')
   }
 
   return folder
