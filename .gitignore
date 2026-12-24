@@ -1,3 +1,8 @@
 .build/
-.swiftpm/
+DerivedData/
+xcuserdata/
 .DS_Store
+Engine/node_modules/
+Engine/.yarn/
+Engine/dist/
+Engine/coverage/

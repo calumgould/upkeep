@@ -1,0 +1,335 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+
+/* Begin PBXFileReference section */
+		4B41DE062F310000003BAFA0 /* Upkeep.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Upkeep.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		4B41DE072F310000003BAFA0 /* UpkeepTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = UpkeepTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		4B41DE082F310000003BAFA0 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		4B41DE092F310000003BAFA0 /* BuildEngine.sh */ = {isa = PBXFileReference; lastKnownFileType = text.script.sh; path = BuildEngine.sh; sourceTree = "<group>"; };
+/* End PBXFileReference section */
+
+/* Begin PBXFileSystemSynchronizedBuildFileExceptionSet section */
+		4B41DE0A2F310000003BAFA0 /* Exceptions for "Upkeep" folder in "UpkeepTests" target */ = {
+			isa = PBXFileSystemSynchronizedBuildFileExceptionSet;
+			membershipExceptions = (
+				Assets.xcassets,
+				UpkeepApp.swift,
+			);
+			target = 4B41DE142F310000003BAFA0 /* UpkeepTests */;
+		};
+/* End PBXFileSystemSynchronizedBuildFileExceptionSet section */
+
+/* Begin PBXFileSystemSynchronizedRootGroup section */
+		4B41DE0B2F310000003BAFA0 /* Upkeep */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			exceptions = (
+				4B41DE0A2F310000003BAFA0 /* Exceptions for "Upkeep" folder in "UpkeepTests" target */,
+			);
+			path = Upkeep;
+			sourceTree = "<group>";
+		};
+		4B41DE0C2F310000003BAFA0 /* UpkeepTests */ = {
+			isa = PBXFileSystemSynchronizedRootGroup;
+			path = UpkeepTests;
+			sourceTree = "<group>";
+		};
+/* End PBXFileSystemSynchronizedRootGroup section */
+
+/* Begin PBXFrameworksBuildPhase section */
+		4B41DE0D2F310000003BAFA0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4B41DE0E2F310000003BAFA0 /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXFrameworksBuildPhase section */
+
+/* Begin PBXGroup section */
+		4B41DE0F2F310000003BAFA0 = {
+			isa = PBXGroup;
+			children = (
+				4B41DE0B2F310000003BAFA0 /* Upkeep */,
+				4B41DE0C2F310000003BAFA0 /* UpkeepTests */,
+				4B41DE082F310000003BAFA0 /* Info.plist */,
+				4B41DE092F310000003BAFA0 /* BuildEngine.sh */,
+				4B41DE112F310000003BAFA0 /* Products */,
+			);
+			sourceTree = "<group>";
+		};
+		4B41DE112F310000003BAFA0 /* Products */ = {
+			isa = PBXGroup;
+			children = (
+				4B41DE062F310000003BAFA0 /* Upkeep.app */,
+				4B41DE072F310000003BAFA0 /* UpkeepTests.xctest */,
+			);
+			name = Products;
+			sourceTree = "<group>";
+		};
+/* End PBXGroup section */
+
+/* Begin PBXNativeTarget section */
+		4B41DE132F310000003BAFA0 /* Upkeep */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4B41DE202F310000003BAFA0 /* Build configuration list for PBXNativeTarget "Upkeep" */;
+			buildPhases = (
+				4B41DE182F310000003BAFA0 /* Build Engine */,
+				4B41DE192F310000003BAFA0 /* Sources */,
+				4B41DE0D2F310000003BAFA0 /* Frameworks */,
+				4B41DE162F310000003BAFA0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4B41DE0B2F310000003BAFA0 /* Upkeep */,
+			);
+			name = Upkeep;
+			productName = Upkeep;
+			productReference = 4B41DE062F310000003BAFA0 /* Upkeep.app */;
+			productType = "com.apple.product-type.application";
+		};
+		4B41DE142F310000003BAFA0 /* UpkeepTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 4B41DE212F310000003BAFA0 /* Build configuration list for PBXNativeTarget "UpkeepTests" */;
+			buildPhases = (
+				4B41DE1A2F310000003BAFA0 /* Sources */,
+				4B41DE0E2F310000003BAFA0 /* Frameworks */,
+				4B41DE172F310000003BAFA0 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			fileSystemSynchronizedGroups = (
+				4B41DE0B2F310000003BAFA0 /* Upkeep */,
+				4B41DE0C2F310000003BAFA0 /* UpkeepTests */,
+			);
+			name = UpkeepTests;
+			productName = UpkeepTests;
+			productReference = 4B41DE072F310000003BAFA0 /* UpkeepTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
+		};
+/* End PBXNativeTarget section */
+
+/* Begin PBXProject section */
+		4B41DE152F310000003BAFA0 /* Project object */ = {
+			isa = PBXProject;
+			attributes = {
+				BuildIndependentTargetsInParallel = 1;
+				LastSwiftUpdateCheck = 2730;
+				LastUpgradeCheck = 2730;
+				TargetAttributes = {
+					4B41DE132F310000003BAFA0 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+					4B41DE142F310000003BAFA0 = {
+						CreatedOnToolsVersion = 27.3;
+					};
+				};
+			};
+			buildConfigurationList = 4B41DE1F2F310000003BAFA0 /* Build configuration list for PBXProject "Upkeep" */;
+			developmentRegion = en;
+			hasScannedForEncodings = 0;
+			knownRegions = (
+				en,
+				Base,
+			);
+			mainGroup = 4B41DE0F2F310000003BAFA0;
+			preferredProjectObjectVersion = 77;
+			productRefGroup = 4B41DE112F310000003BAFA0 /* Products */;
+			projectDirPath = "";
+			projectRoot = "";
+			targets = (
+				4B41DE132F310000003BAFA0 /* Upkeep */,
+				4B41DE142F310000003BAFA0 /* UpkeepTests */,
+			);
+		};
+/* End PBXProject section */
+
+/* Begin PBXResourcesBuildPhase section */
+		4B41DE162F310000003BAFA0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4B41DE172F310000003BAFA0 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXResourcesBuildPhase section */
+
+/* Begin PBXShellScriptBuildPhase section */
+		4B41DE182F310000003BAFA0 /* Build Engine */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/BuildEngine.sh",
+				"$(SRCROOT)/../.nvmrc",
+				"$(SRCROOT)/../Engine",
+			);
+			name = "Build Engine";
+			outputPaths = (
+				"$(SRCROOT)/../Engine/dist/codex.mjs",
+				"$(SRCROOT)/../Engine/dist/index.mjs",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Maintenance/codex.mjs",
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Maintenance/index.mjs",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "/bin/sh \"$SRCROOT/BuildEngine.sh\"\n";
+			showEnvVarsInLog = 0;
+		};
+/* End PBXShellScriptBuildPhase section */
+
+/* Begin PBXSourcesBuildPhase section */
+		4B41DE192F310000003BAFA0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4B41DE1A2F310000003BAFA0 /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+/* End PBXSourcesBuildPhase section */
+
+/* Begin XCBuildConfiguration section */
+		4B41DE222F310000003BAFA0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_TESTABILITY = YES;
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = macosx;
+				SWIFT_ACTIVE_COMPILATION_CONDITIONS = "DEBUG $(inherited)";
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+				SWIFT_VERSION = 6.0;
+			};
+			name = Debug;
+		};
+		4B41DE232F310000003BAFA0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				CLANG_ENABLE_MODULES = YES;
+				CODE_SIGN_IDENTITY = "-";
+				CODE_SIGN_STYLE = Manual;
+				DEBUG_INFORMATION_FORMAT = "dwarf-with-dsym";
+				MACOSX_DEPLOYMENT_TARGET = 15.0;
+				SDKROOT = macosx;
+				SWIFT_COMPILATION_MODE = wholemodule;
+				SWIFT_VERSION = 6.0;
+			};
+			name = Release;
+		};
+		4B41DE242F310000003BAFA0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Upkeep;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				INFOPLIST_FILE = Info.plist;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.calumgould.Upkeep;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		4B41DE252F310000003BAFA0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				ASSETCATALOG_COMPILER_APPICON_NAME = Upkeep;
+				CODE_SIGN_INJECT_BASE_ENTITLEMENTS = NO;
+				CURRENT_PROJECT_VERSION = 1;
+				ENABLE_APP_SANDBOX = NO;
+				ENABLE_USER_SCRIPT_SANDBOXING = YES;
+				INFOPLIST_FILE = Info.plist;
+				MARKETING_VERSION = 1.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.calumgould.Upkeep;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+		4B41DE262F310000003BAFA0 /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.calumgould.UpkeepTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Debug;
+		};
+		4B41DE272F310000003BAFA0 /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				GENERATE_INFOPLIST_FILE = YES;
+				PRODUCT_BUNDLE_IDENTIFIER = com.calumgould.UpkeepTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+			};
+			name = Release;
+		};
+/* End XCBuildConfiguration section */
+
+/* Begin XCConfigurationList section */
+		4B41DE1F2F310000003BAFA0 /* Build configuration list for PBXProject "Upkeep" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4B41DE222F310000003BAFA0 /* Debug */,
+				4B41DE232F310000003BAFA0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4B41DE202F310000003BAFA0 /* Build configuration list for PBXNativeTarget "Upkeep" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4B41DE242F310000003BAFA0 /* Debug */,
+				4B41DE252F310000003BAFA0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		4B41DE212F310000003BAFA0 /* Build configuration list for PBXNativeTarget "UpkeepTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				4B41DE262F310000003BAFA0 /* Debug */,
+				4B41DE272F310000003BAFA0 /* Release */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+/* End XCConfigurationList section */
+	};
+	rootObject = 4B41DE152F310000003BAFA0 /* Project object */;
+}
