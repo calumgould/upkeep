@@ -62,16 +62,24 @@ struct ReportSummary: Codable, Hashable, Identifiable {
     let outcome: Outcome
     let summary: String
     var validationStatus: ValidationStatus?
+    var runMode: RunMode?
+
+    var effectiveRunMode: RunMode { runMode ?? .manualReview }
+    var isManualRun: Bool { outcome != .archived && effectiveRunMode == .manualReview }
 
     var validationTitle: String { (validationStatus ?? .notValidated).title }
 
     var hasProposedChanges: Bool { outcome == .preview && summary == "Changes proposed" }
 
+    var displaySummary: String {
+        hasProposedChanges && effectiveRunMode == .reportOnly ? "Diff saved" : summary
+    }
+
     var title: String {
-        if hasProposedChanges { return summary }
+        if hasProposedChanges { return displaySummary }
 
         return switch (outcome, summary) {
-        case (.blocked, _): "Preview failed"
+        case (.blocked, _): runMode == nil ? "Preview failed" : "Run failed"
         case (.preview, "No changes found"), (.preview, "No changes made"): "No changes made"
         default: outcome.title
         }

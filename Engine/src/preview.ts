@@ -37,6 +37,7 @@ const preview = (request: Preview) => {
     const duration = elapsed < 1000 ? `${elapsed} ms` : `${(elapsed / 1000).toFixed(1)} s`
 
     return [
+      `Run mode: ${request.runMode === 'reportOnly' ? 'Report only' : 'Manual review'}`,
       `Pi provider: ${request.provider}`,
       `Pi model: ${request.model}`,
       actual ? `Thinking: ${actual}` : `Requested thinking: ${request.thinking}`,
@@ -52,9 +53,9 @@ const preview = (request: Preview) => {
 
     return saveReport(request, 'preview', title, markdown, diff, validation)
   } catch (error) {
-    const markdown = `${heading}\n\n${metadata()}\n\n## Preview failed\n\n${messageFor(error)}\n`
+    const markdown = `${heading}\n\n${metadata()}\n\n## Run failed\n\n${messageFor(error)}\n`
 
-    return saveReport(request, 'blocked', 'Preview failed', markdown)
+    return saveReport(request, 'blocked', 'Run failed', markdown)
   }
 }
 

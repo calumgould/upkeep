@@ -52,7 +52,7 @@ export const withWorkspace = <T>(
       }
 
       throw new PreviewError(
-        'Apple Container could not run the preview. Check the service and project size.'
+        'Apple Container could not complete the run. Check the service and project size.'
       )
     }
   }

@@ -7,7 +7,9 @@ final class Dashboard {
     private(set) var reports: [ReportSummary] = []
     private(set) var refreshing = false
     private(set) var statusIssue: String?
-    private(set) var previewing = false
+    private(set) var runningProjects: Set<Project.ID> = []
+    private(set) var runErrors: [Project.ID: String] = [:]
+    @ObservationIgnored private var refreshPending = false
     var actionError: String?
     var draft: Project?
     var hasPromptEdits = false
@@ -19,8 +21,9 @@ final class Dashboard {
     var profileFolder: URL { store.folder }
     var preferences: Preferences? { profile?.preferences }
     var projects: [Project] { preferences?.projects ?? [] }
-    var isBusy: Bool { draft != nil || previewing || choosingEditor }
+    var isBusy: Bool { draft != nil || choosingEditor }
     var canStart: Bool { profile != nil && !isBusy }
+    var runLimitReached: Bool { runningProjects.count >= 2 }
     var needsEditorApproval: Bool { preferences?.editor != nil && preferences?.editor != store.approvedEditor }
 
     init(root: URL = URL.applicationSupportDirectory.appending(path: "Upkeep"), service: MaintenanceClient) {
@@ -56,6 +59,7 @@ final class Dashboard {
         }
 
         try update { $0.projects = list }
+        runErrors[project.id] = nil
     }
 
     func savePrompts(_ prompts: MaintenancePrompts) throws {
@@ -81,6 +85,7 @@ final class Dashboard {
 
     func remove(_ project: Project) throws {
         try update { $0.projects.removeAll { $0.id == project.id } }
+        runErrors[project.id] = nil
     }
 
     func setEditor(_ editor: Editor?) throws {
@@ -101,9 +106,11 @@ final class Dashboard {
         self.profile = try profile.saving(settings)
     }
 
-    var latestPreview: ReportSummary? { reports.first { $0.outcome != .archived } }
+    private var latestPreview: ReportSummary? { reports.first { $0.outcome != .archived } }
 
-    var currentProposals: [ReportSummary] {
+    var latestManualRun: ReportSummary? { reports.first(where: \.isManualRun) }
+
+    private func latestPerProject(where include: (ReportSummary) -> Bool) -> [ReportSummary] {
         var linked = Dictionary(
             uniqueKeysWithValues: projects.compactMap { project in
                 project.repository.map { (project.id, $0) }
@@ -111,12 +118,35 @@ final class Dashboard {
         )
 
         return reports.filter { report in
-            guard report.outcome == .preview, linked[report.project] == report.repo else { return false }
+            guard include(report), linked[report.project] == report.repo else { return false }
 
-            // History is newest first. A successful preview supersedes all earlier proposals, even with no diff.
             linked.removeValue(forKey: report.project)
-            return report.hasProposedChanges
+            return true
         }
+    }
+
+    var recentReports: [ReportSummary] {
+        latestPerProject { $0.runMode == .reportOnly && $0.outcome != .archived }
+            .filter { preferences?.dismissedReportIDs?[$0.project] != $0.id }
+    }
+
+    func dismissReport(_ report: ReportSummary) {
+        guard recentReports.contains(report) else { return }
+
+        do {
+            try update { settings in
+                var ids = settings.dismissedReportIDs ?? [:]
+                ids[report.project] = report.id
+                settings.dismissedReportIDs = ids
+            }
+            actionError = nil
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
+    var currentProposals: [ReportSummary] {
+        latestPerProject { $0.isManualRun && $0.outcome == .preview }.filter(\.hasProposedChanges)
     }
 
     var changesToReview: [ReportSummary] {
@@ -149,11 +179,16 @@ final class Dashboard {
     }
 
     var status: String {
-        if previewing { return "Previewing updates…" }
+        if !runningProjects.isEmpty {
+            let names = projects.filter { runningProjects.contains($0.id) }.map(\.name)
+            return "Running: \(names.joined(separator: ", "))"
+        }
 
         if profile == nil { return "Profile unavailable" }
 
         if let statusIssue { return statusIssue }
+
+        if let failed = projects.first(where: { runErrors[$0.id] != nil }) { return "Run failed · \(failed.name)" }
 
         if let report = latestPreview { return "\(report.title) · \(report.repo)" }
 
@@ -161,50 +196,82 @@ final class Dashboard {
     }
 
     var mark: MenuMark {
-        if previewing { return .running }
+        if !runningProjects.isEmpty { return .running }
 
-        if profile == nil || statusIssue != nil || latestPreview?.outcome == .blocked { return .issue }
+        if profile == nil || statusIssue != nil || !runErrors.isEmpty || latestPreview?.outcome == .blocked {
+            return .issue
+        }
 
         return .idle
     }
 
     func latest(for project: Project) -> ReportSummary? {
-        reports.first { $0.outcome != .archived && $0.project == project.id && $0.repo == project.repository }
+        reports.first { $0.isManualRun && $0.project == project.id && $0.repo == project.repository }
     }
 
     func refresh() async {
-        guard let profile, !refreshing else { return }
+        guard let profile else { return }
+
+        if refreshing {
+            refreshPending = true
+            return
+        }
 
         refreshing = true
         defer { refreshing = false }
 
-        do {
-            reports = try await service.reports(in: profile)
-            statusIssue = nil
-        } catch {
-            statusIssue = (error as? ServiceError ?? .response).localizedDescription
-        }
+        repeat {
+            refreshPending = false
+
+            do {
+                let history = try await service.reports(in: profile)
+
+                // A run may have finished after this history request started.
+                if refreshPending { continue }
+
+                reports = history
+                statusIssue = nil
+            } catch {
+                statusIssue = (error as? ServiceError ?? .response).localizedDescription
+            }
+        } while refreshPending
     }
 
-    func preview(_ project: Project, owner: String, prompt: String, pi: PiSelection) async -> ReportSummary? {
-        guard canStart, !refreshing, let profile else { return nil }
+    func canRun(_ project: Project) -> Bool {
+        canStart && !runLimitReached && !runningProjects.contains(project.id) && target(for: project) != nil
+    }
 
-        previewing = true
-        actionError = nil
-        defer { previewing = false }
+    func startRun(_ project: Project, owner: String, prompt: String, pi: PiSelection, runMode: RunMode)
+        -> Task<ReportSummary?, Never>?
+    {
+        guard canRun(project), let profile else { return nil }
 
-        do {
-            let report = try await service.preview(profile, project: project, owner: owner, prompt: prompt, pi: pi)
+        runningProjects.insert(project.id)
+        runErrors[project.id] = nil
 
-            // Keep the confirmed result even if the history refresh fails.
-            reports.removeAll { $0.id == report.id }
-            reports.insert(report, at: 0)
-            await refresh()
+        return Task {
+            defer { runningProjects.remove(project.id) }
 
-            return report
-        } catch {
-            actionError = (error as? ServiceError ?? .response).localizedDescription
-            return nil
+            do {
+                let report = try await service.preview(
+                    profile,
+                    project: project,
+                    owner: owner,
+                    prompt: prompt,
+                    pi: pi,
+                    runMode: runMode
+                )
+
+                // Keep both confirmed results even if history fails or the runs finish out of order.
+                reports.removeAll { $0.id == report.id }
+                reports.insert(report, at: reports.firstIndex { $0.date <= report.date } ?? reports.endIndex)
+                await refresh()
+
+                return report
+            } catch {
+                runErrors[project.id] = (error as? ServiceError ?? .response).localizedDescription
+                return nil
+            }
         }
     }
 

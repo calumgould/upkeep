@@ -11,7 +11,7 @@ private let project = Project(
 private let pi = PiSelection(model: PiModel(provider: "example", model: "vendor/chat"), thinking: .high)
 private let reportID = String(repeating: "c", count: 64)
 private let report =
-    #"{"id":"\#(reportID)","project":"sample","repo":"app","owner":"example","date":1800000000000,"outcome":"preview","summary":"Check forms."}"#
+    #"{"id":"\#(reportID)","project":"sample","repo":"app","owner":"example","date":1800000000000,"outcome":"preview","summary":"Check forms.","runMode":"manualReview"}"#
 private let status = #"{"reports":[\#(report)]}"#
 private let details = #"{"report":\#(report),"markdown":"Check forms.","diff":"-old\n+new"}"#
 
@@ -137,7 +137,7 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     #expect(Dashboard(root: root).preferences == preferences)
 }
 
-@MainActor @Test func previewSendsOnlyTheConfirmedPromptAndTargetThenRefreshesHistory() async throws {
+@MainActor @Test func runSendsTheConfirmedOverrideWithoutChangingTheProjectDefault() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let profile = try Profile.create(at: root.appending(path: "Profile")).saving(Preferences(projects: [project]))
@@ -146,7 +146,11 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     await model.refresh()
     let prompt = String(repeating: "é", count: 4096)
 
-    let result = try #require(await model.preview(project, owner: "example", prompt: prompt, pi: pi))
+    let result = try #require(
+        await model.startRun(project, owner: "example", prompt: prompt, pi: pi, runMode: .manualReview)?.value
+    )
+    #expect(result.runMode == .manualReview)
+    #expect(model.projects.first?.defaultRunMode == .reportOnly)
     #expect(model.latest(for: project) == result)
     #expect(try Profile.open(profile.folder).preferences == profile.preferences)
     let loaded = try await model.service.details(profile, report: result)
@@ -159,7 +163,7 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
             refresh,
             [
                 "action": "preview", "profile": profile.folder.path, "project": "sample", "repo": "app",
-                "preset": "react", "owner": "example", "prompt": prompt,
+                "preset": "react", "owner": "example", "prompt": prompt, "runMode": "manualReview",
                 "provider": "example", "model": "vendor/chat", "thinking": "high",
             ],
             refresh,
@@ -188,24 +192,33 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let profile = try Profile.create(at: root.appending(path: "Profile")).saving(Preferences(projects: [project]))
-    let fixture = Fixture([#"{"report":\#(report)}"#])
+    let reply = #"{"report":\#(report)}"#
+    let fixture = Fixture([reply, reply])
     let client = MaintenanceClient(exchange: fixture.exchange)
 
+    func run(owner: String = "example", prompt: String = "Test", mode: RunMode = .manualReview) async throws {
+        _ = try await client.preview(
+            profile,
+            project: project,
+            owner: owner,
+            prompt: prompt,
+            pi: pi,
+            runMode: mode
+        )
+    }
+
     for prompt in ["   ", String(repeating: "é", count: 4097), "bad\0text", "bad\u{200E}text"] {
-        await #expect(throws: ServiceError.changed) {
-            try await client.preview(profile, project: project, owner: "example", prompt: prompt, pi: pi)
-        }
+        await #expect(throws: ServiceError.changed) { try await run(prompt: prompt) }
     }
 
-    await #expect(throws: ServiceError.response) {
-        try await client.preview(profile, project: project, owner: "another", prompt: "Test", pi: pi)
-    }
+    await #expect(throws: ServiceError.response) { try await run(owner: "another") }
+    await #expect(throws: ServiceError.response) { try await run(mode: .reportOnly) }
 
-    _ = try profile.saving(Preferences())
-    await #expect(throws: ServiceError.changed) {
-        try await client.preview(profile, project: project, owner: "example", prompt: "Test", pi: pi)
-    }
-    #expect(await fixture.requests.count == 1)
+    var changed = project
+    changed.defaultRunMode = .manualReview
+    _ = try profile.saving(Preferences(projects: [changed]))
+    await #expect(throws: ServiceError.changed) { try await run() }
+    #expect(await fixture.requests.count == 2)
 }
 
 @MainActor @Test func historyMatchesTheProjectAndSurvivesRefreshFailuresAndRemoval() async throws {
@@ -235,7 +248,8 @@ private func result(
     project: String = "sample",
     repo: String = "app",
     outcome: ReportSummary.Outcome = .preview,
-    summary: String = "Changes proposed"
+    summary: String = "Changes proposed",
+    runMode: RunMode? = nil
 ) -> ReportSummary {
     ReportSummary(
         id: String(format: "%064lld", date),
@@ -244,12 +258,64 @@ private func result(
         repo: repo,
         date: date,
         outcome: outcome,
-        summary: summary
+        summary: summary,
+        runMode: runMode
     )
 }
 
 private func history(_ reports: ReportSummary...) throws -> String {
     String(decoding: try JSONEncoder().encode(["reports": reports]), as: UTF8.self)
+}
+
+@MainActor @Test func parallelRunsKeepBothResultsWhenAnOlderRefreshFinishesLate() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let mobile = Project(id: "mobile", name: "Mobile", preset: .expo, repository: "mobile")
+    let site = Project(id: "site", name: "Site", preset: .react, repository: "site")
+    let older = result(1, runMode: .manualReview)
+    let newer = result(2, project: mobile.id, repo: "mobile", runMode: .reportOnly)
+    let started = AsyncStream<Void>.makeStream()
+    let replies = AsyncStream<Data>.makeStream()
+    let service = MaintenanceClient { data, _ in
+        let request = try JSONDecoder().decode([String: String].self, from: data)
+
+        if request["action"] == "status" {
+            started.continuation.yield(())
+            var iterator = replies.stream.makeAsyncIterator()
+            return (await iterator.next() ?? Data(), 0)
+        }
+
+        let report = request["project"] == mobile.id ? newer : older
+        return (try JSONEncoder().encode(["report": report]), 0)
+    }
+    let model = Dashboard(root: root, service: service)
+    try model.save(project)
+    try model.save(mobile)
+    try model.save(site)
+
+    let refresh = Task { await model.refresh() }
+    var requests = started.stream.makeAsyncIterator()
+    await requests.next()
+
+    func start(_ item: Project, mode: RunMode = .manualReview) -> Task<ReportSummary?, Never>? {
+        model.startRun(item, owner: "example", prompt: "Check", pi: pi, runMode: mode)
+    }
+
+    let first = try #require(start(project))
+    #expect(start(project) == nil && model.canRun(mobile))
+    let second = try #require(start(mobile, mode: .reportOnly))
+    #expect(start(site) == nil && model.mark == .running)
+    #expect(model.runningProjects == [project.id, mobile.id])
+
+    #expect(await first.value == older)
+    #expect(await second.value == newer)
+    replies.continuation.yield(Data(#"{"reports":[]}"#.utf8))
+    replies.continuation.finish()
+    await refresh.value
+
+    #expect(model.statusIssue != nil && model.reports == [newer, older])
+    #expect(model.changesToReview == [older])
+    #expect(model.runningProjects.isEmpty && model.canRun(site))
 }
 
 @MainActor @Test func reviewsFollowTheLastSuccessfulPreviewForEachLinkedRepository() async throws {
@@ -261,8 +327,9 @@ private func history(_ reports: ReportSummary...) throws -> String {
     let mobile = result(3, project: other.id, repo: "mobile")
     #expect(mobile.validationTitle == "Not validated")
     let failure = result(4, outcome: .blocked, summary: "Preview failed")
+    let diff = result(5, runMode: .reportOnly)
     let fixture = try Fixture([
-        history(result(6, repo: "old"), result(5, outcome: .archived), failure, mobile, proposal, result(1)),
+        history(result(7, repo: "old"), result(6, outcome: .archived), diff, failure, mobile, proposal, result(1)),
         history(result(7, summary: "No changes made"), failure, mobile, proposal),
     ])
     let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
@@ -281,11 +348,90 @@ private func history(_ reports: ReportSummary...) throws -> String {
     #expect(model.reports.contains(mobile))
 }
 
+@MainActor @Test func reportOnlyRunsStayInHistoryWithoutReplacingOrRestoringManualReviews() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let proposal = result(1)
+    var diff = result(2, runMode: .reportOnly)
+    diff.validationStatus = .passed
+    let clean = result(3, summary: "No changes made", runMode: .reportOnly)
+    let failure = result(4, outcome: .blocked, summary: "Run failed", runMode: .reportOnly)
+    let fixture = try Fixture([
+        history(diff), history(diff, proposal), history(clean, diff, proposal),
+        history(failure, clean, diff, proposal),
+    ])
+    let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
+    try model.save(project)
+    await model.refresh()
+
+    #expect(model.reports == [diff] && model.currentProposals.isEmpty)
+    #expect(model.latest(for: project) == nil && model.status == "Diff saved · app")
+    model.setReviewDismissed(true, for: diff)
+    #expect(model.preferences?.dismissedReviewIDs == nil)
+
+    await model.refresh()
+    #expect(proposal.effectiveRunMode == .manualReview && model.changesToReview == [proposal])
+    model.setReviewDismissed(true, for: proposal)
+    await model.refresh()
+    #expect(model.currentProposals == [proposal] && model.changesToReview.isEmpty)
+    #expect(model.latest(for: project) == proposal)
+
+    model.setReviewDismissed(false, for: proposal)
+    await model.refresh()
+    #expect(model.changesToReview == [proposal] && model.mark == .issue)
+    #expect(model.latestManualRun == proposal && model.status == "Run failed · app")
+}
+
+@MainActor @Test func recentReportsStaySeparateFromReviewsAndOnlyDismissTheLatestResult() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let mobile = Project(id: "mobile", name: "Mobile", preset: .expo, repository: "mobile")
+    let review = result(1)
+    let first = result(2, runMode: .reportOnly)
+    let other = result(3, project: mobile.id, repo: "mobile", runMode: .reportOnly)
+    let latest = result(4, summary: "No changes made", runMode: .reportOnly)
+    let failed = result(5, outcome: .blocked, summary: "Run failed", runMode: .reportOnly)
+    let initial = try history(result(6, repo: "old", runMode: .reportOnly), latest, other, first, review)
+    let fixture = try Fixture([initial, initial, history(failed, latest, other, first, review)])
+    let client = MaintenanceClient(exchange: fixture.exchange)
+    let model = Dashboard(root: root, service: client)
+    try model.save(project)
+    try model.save(mobile)
+    await model.refresh()
+    #expect(model.recentReports == [latest, other])
+
+    model.dismissReport(latest)
+    let reopened = Dashboard(root: root, service: client)
+    await reopened.refresh()
+    #expect(reopened.recentReports == [other] && reopened.reports.contains(latest))
+    #expect(reopened.changesToReview == [review])
+
+    await reopened.refresh()
+    #expect(reopened.recentReports == [failed, other])
+    try reopened.remove(mobile)
+    #expect(reopened.recentReports == [failed])
+}
+
+@Test func projectHistoryRequestsOnlyTheSelectedProject() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let profile = try Profile.create(at: root.appending(path: "Profile"))
+    let fixture = try Fixture([history(result(1)), history(result(2, project: "other"))])
+    let client = MaintenanceClient(exchange: fixture.exchange)
+
+    let reports = try await client.reports(in: profile, project: project.id)
+    #expect(reports == [result(1)])
+    let request = try #require(await fixture.requests.first)
+    #expect(try JSONDecoder().decode([String: String].self, from: request)["project"] == project.id)
+
+    await #expect(throws: ServiceError.response) { try await client.reports(in: profile, project: project.id) }
+}
+
 @MainActor @Test func aConfirmedNoChangePreviewClearsTheQueueEvenIfHistoryFails() async throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let proposal = result(1)
-    let clean = result(2, summary: "No changes made")
+    let clean = result(2, summary: "No changes made", runMode: .manualReview)
     let reply = try JSONEncoder().encode(["report": clean])
     let fixture = try Fixture([history(proposal), String(decoding: reply, as: UTF8.self), "{}"])
     let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
@@ -293,7 +439,8 @@ private func history(_ reports: ReportSummary...) throws -> String {
     await model.refresh()
     #expect(model.changesToReview == [proposal])
 
-    let preview = await model.preview(project, owner: "example", prompt: "Check updates.", pi: pi)
+    let task = model.startRun(project, owner: "example", prompt: "Check", pi: pi, runMode: .manualReview)
+    let preview = await task?.value
 
     #expect(preview == clean && model.statusIssue != nil)
     #expect(model.changesToReview.isEmpty && model.reports == [clean, proposal])
@@ -378,6 +525,7 @@ private func history(_ reports: ReportSummary...) throws -> String {
         #"{"reports":[],"error":"failed"}"#, #"{"reports":[],"error":null}"#,
         #"{"reports":[\#(report),\#(report)]}"#, status.replacing(reportID, with: "../other"),
         status.replacing("preview", with: "review"), status + "log",
+        status.replacing("manualReview", with: "publish"),
     ] {
         let client = MaintenanceClient { _, _ in (Data(reply.utf8), 0) }
         await #expect(throws: ServiceError.response) { try await client.reports(in: profile) }

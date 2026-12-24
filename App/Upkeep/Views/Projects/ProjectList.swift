@@ -10,7 +10,15 @@ struct ProjectList: View {
             let latest = model.latest(for: project)
             let needsReview = pending.contains(project.id)
             let status = latest?.hasProposedChanges == true && !needsReview ? nil : latest?.title
-            let summary = status ?? project.preset?.title ?? "Local folder"
+            let running = model.runningProjects.contains(project.id)
+            let summary: String =
+                if running {
+                    "Running…"
+                } else if model.runErrors[project.id] != nil {
+                    "Run failed"
+                } else {
+                    status ?? project.preset?.title ?? "Local folder"
+                }
 
             Button {
                 path.append(.project(project))
@@ -21,7 +29,9 @@ struct ProjectList: View {
                     VStack(alignment: .leading, spacing: Dimens.Spacing.compact) {
                         Text(project.name).font(Typography.projectName)
                         HStack(spacing: Dimens.Spacing.compact) {
-                            if needsReview {
+                            if running {
+                                ActivityIndicator("Running").accessibilityHidden(true)
+                            } else if needsReview {
                                 Image(systemName: "plusminus.circle.fill").foregroundStyle(.tint)
                                     .accessibilityHidden(true)
                             }

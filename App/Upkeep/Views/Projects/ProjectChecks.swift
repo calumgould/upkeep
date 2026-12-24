@@ -1,5 +1,16 @@
 import SwiftUI
 
+struct RunModePicker: View {
+    @Binding var selection: RunMode
+
+    var body: some View {
+        Picker("Run mode", selection: $selection) {
+            ForEach(RunMode.allCases, id: \.self) { Text($0.title).tag($0) }
+        }
+        .pickerStyle(.menu)
+    }
+}
+
 struct ProjectChecks: View {
     let model: Dashboard
     @Binding var project: Project
@@ -91,6 +102,10 @@ struct ProjectChecks: View {
                     }
                     .help("Check package.json files in this folder and its subfolders.")
                 }
+            }
+
+            if let preset = project.preset, Preset.previewable.contains(preset) {
+                RunModePicker(selection: $project.defaultRunMode)
             }
 
             if !project.hasSource && project.repository != nil {

@@ -23,6 +23,7 @@ const preview: Preview = {
   repo: 'shop',
   project: 'store',
   preset: 'react',
+  runMode: 'manualReview',
   profile: '/fixture',
   prompt: 'Update dependencies.',
   provider: 'example',
@@ -36,7 +37,13 @@ test('only explicit previews of a named repository can start work', () => {
     assert.deepEqual(request.parse(target), target)
   }
 
+  assert(request.safeParse({ ...preview, runMode: 'reportOnly' }).success)
+
   for (const fields of [
+    { runMode: undefined },
+    { runMode: null },
+    { runMode: 'publish' },
+    { runMode: 'unknown' },
     { action: 'enable' },
     { action: 'approve' },
     { action: 'trial' },
@@ -215,7 +222,7 @@ test('failed validation keeps the diff, and summaries never infer success from t
     reason: 'Check failed.',
   }
   const saved = saveReport(
-    { ...preview, profile },
+    { ...preview, profile, runMode: 'reportOnly' },
     'preview',
     'Changes proposed',
     'Pi: all passed',
@@ -224,6 +231,7 @@ test('failed validation keeps the diff, and summaries never infer success from t
   )
 
   assert.deepEqual(history(profile), [saved])
+  assert.equal(saved.runMode, 'reportOnly')
   assert.equal(saved.validationStatus, 'failed')
   assert.deepEqual(details(profile, saved.id), {
     report: saved,
@@ -302,6 +310,7 @@ test('reports stay in the selected profile and old proposals have no approval co
   )
 
   checkProject(target)
+  checkProject({ ...target, runMode: 'reportOnly' })
   assert.throws(() => checkProject({ ...target, repo: 'changed' }))
   assert.throws(() => checkProject({ ...target, preset: 'monorepo' }))
 
@@ -329,7 +338,7 @@ test('reports stay in the selected profile and old proposals have no approval co
   assert.throws(() => details(profile, id))
 })
 
-test('history keeps current linked proposals and newer failures beyond the latest 50', (t) => {
+test('history limits each project separately and keeps older dashboard results', (t) => {
   const profile = mkdtempSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
   t.after(() => rmSync(profile, { recursive: true, force: true }))
 
@@ -342,11 +351,26 @@ test('history keeps current linked proposals and newer failures beyond the lates
   ]
   writeFileSync(join(profile, 'Upkeep.json'), JSON.stringify({ format: 'Upkeep-1', projects }))
 
-  const add = (date: number, project: string, repo: string, summary = 'Changes proposed') => {
+  const add = (
+    date: number,
+    project: string,
+    repo: string,
+    summary = 'Changes proposed',
+    runMode?: Preview['runMode']
+  ) => {
     const id = date.toString(16).padStart(64, '0')
     const folder = join(root, `preview-${id}`)
     const outcome = summary === 'Preview failed' ? 'blocked' : 'preview'
-    const entry = { id, date, project, repo, owner: 'example', outcome, summary }
+    const entry = {
+      id,
+      date,
+      project,
+      repo,
+      owner: 'example',
+      outcome,
+      summary,
+      ...(runMode && { runMode }),
+    }
     mkdirSync(folder)
     writeFileSync(join(folder, 'report.json'), JSON.stringify(entry))
 
@@ -361,9 +385,21 @@ test('history keeps current linked proposals and newer failures beyond the lates
   add(6, 'site', 'web')
   add(7, 'site', 'web', 'No changes made')
   add(8, 'removed', 'shop')
-  const recent = Array.from({ length: 50 }, (_, index) => add(100 - index, 'other', 'app'))
+  add(9, 'store', 'shop', 'No changes made', 'reportOnly')
+  add(10, 'store', 'shop', 'Preview failed', 'reportOnly')
+  const siteReport = add(11, 'site', 'web', 'Changes proposed', 'reportOnly')
+  const siteFailure = add(12, 'site', 'web', 'Preview failed', 'reportOnly')
+  const recent = Array.from({ length: 50 }, (_, index) =>
+    add(100 - index, 'store', 'shop', 'Changes proposed', 'reportOnly')
+  )
 
-  assert.deepEqual(history(profile), [...recent, failure, proposal])
+  assert.deepEqual(history(profile), [...recent, siteFailure, failure, proposal])
+  assert.deepEqual(history(profile, 'store'), [...recent, failure, proposal])
+  assert.deepEqual(history(profile, 'site').slice(0, 2), [siteFailure, siteReport])
+  assert.deepEqual(history(profile, 'local'), [])
+
+  const clean = add(101, 'store', 'shop', 'No changes made', 'manualReview')
+  assert.deepEqual(history(profile, 'store'), [clean, ...recent.slice(0, 49)])
 })
 
 test('only details require an expected diff, including previews saved without a flag', (t) => {
@@ -391,10 +427,12 @@ test('only details require an expected diff, including previews saved without a 
   const unchanged = saveReport(target, 'preview', 'No changes found', 'Up to date.', '')
   assert.equal(details(profile, unchanged.id).diff, undefined)
 
-  const blocked = saveReport(target, 'blocked', 'Preview failed', 'Check your sign-in.')
+  const blocked = saveReport(target, 'blocked', 'Run failed', 'Check your sign-in.')
 
   writeFileSync(join(profile, 'reports', `preview-${blocked.id}`, 'change.diff'), '+partial')
-  assert.equal(details(profile, blocked.id).diff, undefined)
+  const failure = details(profile, blocked.id)
+  assert.equal(failure.diff, undefined)
+  assert.equal(failure.report.runMode, 'manualReview')
 })
 
 test('history and details choose the same readable summary for colliding IDs', (t) => {

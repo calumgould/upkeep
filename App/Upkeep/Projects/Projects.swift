@@ -1,5 +1,16 @@
 import Foundation
 
+enum RunMode: String, Codable, CaseIterable {
+    case reportOnly, manualReview
+
+    var title: String {
+        switch self {
+        case .reportOnly: "Report only"
+        case .manualReview: "Manual review"
+        }
+    }
+}
+
 struct Project: Identifiable, Hashable, Codable {
     var id = UUID().uuidString
     var name = ""
@@ -8,6 +19,12 @@ struct Project: Identifiable, Hashable, Codable {
     var preset: Preset?
     var repository: String?
     var notes: String?
+    var runMode: RunMode? = .reportOnly
+
+    var defaultRunMode: RunMode {
+        get { runMode ?? .manualReview }
+        set { runMode = newValue }
+    }
 
     var hasSource: Bool {
         if path != nil { return true }
@@ -82,6 +99,7 @@ struct Preferences: Codable, Equatable {
     var piModel: PiModel?
     var piThinking: ThinkingLevel?
     var dismissedReviewIDs: Set<String>?
+    var dismissedReportIDs: [Project.ID: ReportSummary.ID]?
 
     func validate() throws {
         var ids = Set<String>()
@@ -93,7 +111,10 @@ struct Preferences: Codable, Equatable {
             throw ProjectError.guidance
         }
 
-        guard format == "Upkeep-1", dismissedReviewIDs?.allSatisfy(ReportSummary.validID) != false else {
+        guard format == "Upkeep-1", dismissedReviewIDs?.allSatisfy(ReportSummary.validID) != false,
+            dismissedReportIDs?.keys.allSatisfy(Project.validID) != false,
+            dismissedReportIDs?.values.allSatisfy(ReportSummary.validID) != false
+        else {
             throw ProjectError.invalid
         }
 

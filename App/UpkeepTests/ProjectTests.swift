@@ -50,6 +50,32 @@ func temporaryFolder() throws -> URL {
     #expect(Dashboard(root: support).projects == [project])
 }
 
+@MainActor @Test func newProjectsDefaultToReportOnlyAndOlderProjectsKeepManualReview() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let profile = try Profile.create(at: root.appending(path: "Profile"))
+    let file = profile.folder.appending(path: "Upkeep.json")
+    let original = Data(
+        #"{"format":"Upkeep-1","projects":[{"id":"old","name":"Old","preset":"react","repository":"app"}]}"#.utf8
+    )
+    try original.write(to: file)
+
+    let model = Dashboard(root: root)
+    let older = try #require(model.projects.first)
+    #expect(older.runMode == nil && older.defaultRunMode == .manualReview)
+    #expect(try Data(contentsOf: file) == original)
+
+    var project = Project(name: "New", preset: .node, repository: "new")
+    try model.save(project)
+    let reopened = Dashboard(root: root)
+    #expect(reopened.projects.first?.runMode == nil)
+    #expect(reopened.projects.last?.runMode == .reportOnly)
+
+    project.defaultRunMode = .manualReview
+    try reopened.save(project)
+    #expect(Dashboard(root: root).projects.last?.runMode == .manualReview)
+}
+
 @MainActor @Test func legacySelectionAndOtherProfilesStayUntouched() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }

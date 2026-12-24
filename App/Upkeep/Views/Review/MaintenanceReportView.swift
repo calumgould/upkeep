@@ -57,12 +57,16 @@ struct MaintenanceReportView: View {
 
         VStack(alignment: .leading, spacing: Dimens.Spacing.related) {
             HStack {
-                Text(report.outcome.title).font(Typography.heading)
+                let mode = report.outcome == .archived ? nil : report.runMode
+                Text(mode?.title ?? report.outcome.title).font(Typography.heading)
                 Spacer()
                 Text(report.timestamp.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
             }
             Text(verbatim: "\(report.owner)/\(report.repo) · main").font(Typography.repository)
-            Text(verbatim: report.summary).lineLimit(4).help(report.summary)
+            if report.isManualRun, report.runMode == nil {
+                Text(report.effectiveRunMode.title).font(Typography.detail).foregroundStyle(.secondary)
+            }
+            Text(verbatim: report.displaySummary).lineLimit(4).help(report.displaySummary)
             if report.hasProposedChanges, details != nil { ValidationLabel(report: report) }
         }
         .fixedSize(horizontal: false, vertical: true)

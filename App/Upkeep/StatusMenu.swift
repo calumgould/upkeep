@@ -146,7 +146,7 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func navigate(_ next: [Page]) {
-        guard next != path, !model.previewing, canLeavePrompt() else { return }
+        guard next != path, canLeavePrompt() else { return }
 
         path = next
         model.hasPromptEdits = false
@@ -237,7 +237,9 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
         guard !model.isBusy, !confirmingDiscard else { return false }
 
-        return command == .quit || model.profile != nil
+        if command == .quit { return model.runningProjects.isEmpty }
+
+        return model.profile != nil
     }
 
     @objc private func selectCommand(_ sender: NSMenuItem) {

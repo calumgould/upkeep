@@ -9,6 +9,8 @@ struct ProjectReview: View {
         PanelHeader(path: $path) {
             ProjectButton(model: model, project: project)
 
+            IconButton(title: "Project History", symbol: "clock") { path.append(.projectHistory(project)) }
+
             if project.path != nil {
                 IconButton(
                     title: "Open Local Folder in Editor",
@@ -27,15 +29,26 @@ struct ProjectReview: View {
         }
 
         if let review = model.changesToReview.first(where: { $0.project == project.id }) {
-            ReviewQueue(model: model, reports: [review], path: $path)
+            ReportSection(title: "Changes to review", model: model, reports: [review], path: $path)
         }
 
-        if model.target(for: project) != nil {
-            Button("New Preview…") { path.append(.preview(project)) }
+        if model.runningProjects.contains(project.id) {
+            HStack {
+                ActivityIndicator("Running").accessibilityHidden(true)
+                Text("Running…")
+            }
+            .frame(minHeight: Dimens.Control.minimumHeight)
+        } else if model.target(for: project) != nil {
+            Button("New Run…") { path.append(.preview(project)) }
                 .buttonStyle(.glassProminent)
-                .disabled(!model.canStart)
+                .disabled(!model.canRun(project))
+
+            if model.runLimitReached {
+                Text("Two projects are running. Wait for one to finish.")
+                    .font(Typography.detail).foregroundStyle(.secondary)
+            }
         } else if let preset = project.preset, preset != .local {
-            Text("Add a GitHub repository to preview updates.")
+            Text("Add a GitHub repository to start a run.")
                 .font(Typography.detail).foregroundStyle(.secondary)
         }
 
@@ -51,6 +64,8 @@ struct ProjectReview: View {
             .accessibilityLabel("Open local folder in Finder: \(folder)")
             .help("Open in Finder: \(folder)")
         }
+
+        if let error = model.runErrors[project.id] { Text(error).font(Typography.detail).foregroundStyle(.red) }
 
         if let error = model.editorError { Text(error).font(Typography.detail).foregroundStyle(.red) }
     }

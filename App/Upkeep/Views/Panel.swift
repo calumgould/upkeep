@@ -2,6 +2,7 @@ import SwiftUI
 
 enum Page: Hashable {
     case history
+    case projectHistory(Project)
     case project(Project)
     case preview(Project)
     case maintenance(ReportSummary)
@@ -13,8 +14,9 @@ enum Page: Hashable {
     var title: String {
         switch self {
         case .history: "History"
+        case .projectHistory: "Project History"
         case .project(let project): project.name
-        case .preview: "New Preview"
+        case .preview: "New Run"
         case .maintenance: "Maintenance Report"
         case .settings: "Settings"
         case .checkSetup: "Check Setup"
@@ -79,6 +81,8 @@ struct Panel: View {
                     DashboardView(model: model, path: $path)
                 case .history:
                     RunHistoryView(model: model, path: $path)
+                case .projectHistory(let project):
+                    RunHistoryView(model: model, path: $path, project: project).id(project.id)
                 case .maintenance(let report):
                     MaintenanceReportView(model: model, report: report, path: $path).id(report)
                 case .project(let project):
@@ -92,7 +96,8 @@ struct Panel: View {
                             project: project,
                             target: target,
                             path: $path,
-                            prompt: target.prompt
+                            prompt: target.prompt,
+                            runMode: project.defaultRunMode
                         )
                     }
                 case .settings: SettingsView(model: model, path: $path)
@@ -107,15 +112,8 @@ struct Panel: View {
                     }
                 }
             }
-            .disabled(model.previewing)
 
-            if model.previewing {
-                HStack {
-                    ActivityIndicator(model.status)
-                    Text(model.status).accessibilityHidden(true)
-                }
-                .frame(minHeight: Dimens.Control.minimumHeight)
-            } else if let error = model.actionError {
+            if let error = model.actionError {
                 Label(error, systemImage: "exclamationmark.triangle")
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -125,7 +123,7 @@ struct Panel: View {
         .background(.regularMaterial)
         .onChange(of: model.projects, initial: true) {
             switch path.last {
-            case .project(let project), .preview(let project):
+            case .project(let project), .preview(let project), .projectHistory(let project):
                 if !model.projects.contains(project) { path = [] }
             default: break
             }
@@ -137,7 +135,7 @@ struct Panel: View {
         .focusable()
         .focusEffectDisabled()
         .onExitCommand {
-            if path.isEmpty || model.previewing {
+            if path.isEmpty {
                 close()
             } else {
                 path.removeLast()

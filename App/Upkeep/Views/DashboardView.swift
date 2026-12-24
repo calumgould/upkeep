@@ -16,13 +16,18 @@ struct DashboardView: View {
         if let issue = model.statusIssue {
             Label(issue, systemImage: "exclamationmark.triangle")
                 .font(Typography.detail).fixedSize(horizontal: false, vertical: true)
-        } else if let report = model.latestPreview, !report.hasProposedChanges {
+        } else if let report = model.latestManualRun, !report.hasProposedChanges {
             MaintenanceRow(report: report) { path.append(.maintenance(report)) }
+        }
+
+        let recent = model.recentReports
+        if !recent.isEmpty {
+            ReportSection(title: "Recent reports", model: model, reports: recent, path: $path)
         }
 
         let reviews = model.changesToReview
         if !reviews.isEmpty {
-            ReviewQueue(model: model, reports: reviews, path: $path)
+            ReportSection(title: "Changes to review", model: model, reports: reviews, path: $path)
         }
 
         if model.projects.isEmpty {
@@ -36,7 +41,8 @@ struct DashboardView: View {
     }
 }
 
-struct ReviewQueue: View {
+struct ReportSection: View {
+    let title: String
     let model: Dashboard
     let reports: [ReportSummary]
     @Binding var path: [Page]
@@ -44,57 +50,90 @@ struct ReviewQueue: View {
     var body: some View {
         let rows = VStack(spacing: Dimens.Spacing.compact) {
             ForEach(reports) { report in
-                reviewRow(report)
+                row(report)
             }
         }
 
         VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
-            SectionLabel("Changes to review").padding(.leading, Dimens.Spacing.compact)
+            SectionLabel(title).padding(.leading, Dimens.Spacing.compact)
 
-            ViewThatFits(in: .vertical) {
-                rows.fixedSize(horizontal: false, vertical: true)
-                ScrollView { rows }
+            if reports.count <= 3 {
+                rows
+            } else {
+                ScrollView { rows }.frame(height: Dimens.Layout.reviewMaxHeight)
             }
-            .frame(maxHeight: Dimens.Layout.reviewMaxHeight)
         }
     }
 
-    private func reviewRow(_ report: ReportSummary) -> some View {
+    private func row(_ report: ReportSummary) -> some View {
         let shape = RoundedRectangle(cornerRadius: Dimens.Radius.row)
+        let review = report.isManualRun
+        let tint = review ? Color.accentColor : Color.secondary
+        let dismiss = review ? "Dismiss Review" : "Dismiss Report"
+        let date = report.timestamp.formatted(date: .abbreviated, time: .shortened)
+
         return HStack(spacing: Dimens.Spacing.compact) {
             Button {
                 path.append(.maintenance(report))
             } label: {
                 HStack(spacing: Dimens.Spacing.row) {
-                    Image(systemName: "plusminus.circle.fill")
-                        .font(Typography.heading).foregroundStyle(.tint).accessibilityHidden(true)
-                    VStack(alignment: .leading, spacing: Dimens.Spacing.tight) {
-                        Text(verbatim: report.repo)
-                            .font(Typography.repository).lineLimit(1).truncationMode(.middle)
-                        ValidationLabel(report: report)
+                    if review {
+                        Image(systemName: "plusminus.circle.fill")
+                            .font(Typography.heading).foregroundStyle(tint).accessibilityHidden(true)
+                        VStack(alignment: .leading, spacing: Dimens.Spacing.tight) {
+                            Text(verbatim: report.repo)
+                                .font(Typography.repository).lineLimit(1).truncationMode(.middle)
+                            ValidationLabel(report: report)
+                        }
+                        Spacer(minLength: 0)
+                        Text(date).font(Typography.detail).foregroundStyle(.secondary).fixedSize()
+                    } else {
+                        recentResult(report)
                     }
-                    Spacer(minLength: 0)
-                    Text(report.timestamp.formatted(date: .abbreviated, time: .shortened))
-                        .font(Typography.detail).foregroundStyle(.secondary).fixedSize()
-                    Image(systemName: "chevron.right").font(Typography.disclosure).foregroundStyle(.tint)
+
+                    Image(systemName: "chevron.right").font(Typography.disclosure).foregroundStyle(tint)
                 }
                 .padding(Dimens.Spacing.row)
             }
             .buttonStyle(HoverStyle())
-            .help("Open report for \(report.owner)/\(report.repo)")
+            .help("Open report for \(report.owner)/\(report.repo) · \(date)")
 
-            Button("Dismiss Review", systemImage: "xmark") {
-                model.setReviewDismissed(true, for: report)
+            Button(dismiss, systemImage: "xmark") {
+                if review {
+                    model.setReviewDismissed(true, for: report)
+                } else {
+                    model.dismissReport(report)
+                }
             }
             .labelStyle(.iconOnly)
             .buttonStyle(.borderless)
             .frame(width: Dimens.Control.minimumHeight, height: Dimens.Control.minimumHeight)
             .padding(.trailing, Dimens.Spacing.compact)
-            .help("Dismiss Review for \(report.repo). Restore it from History.")
-            .accessibilityLabel("Dismiss Review for \(report.repo)")
+            .help(review ? "Dismiss Review. Restore it from History." : "Hide report. Keep it in History.")
+            .accessibilityLabel("\(dismiss) for \(report.repo)")
             .disabled(!model.canStart)
         }
-        .background(.tint.opacity(0.1), in: shape)
-        .overlay(shape.strokeBorder(.tint.opacity(0.3)))
+        .background(tint.opacity(0.1), in: shape)
+        .overlay(shape.strokeBorder(tint.opacity(0.3)))
+    }
+
+    @ViewBuilder private func recentResult(_ report: ReportSummary) -> some View {
+        let failed = report.outcome == .blocked || report.validationStatus == .failed
+        let passed = report.validationStatus == .passed
+        let symbol = failed ? "exclamationmark.circle.fill" : passed ? "checkmark.circle.fill" : "doc.text"
+
+        Image(systemName: symbol)
+            .font(Typography.heading)
+            .foregroundStyle(failed ? Color.red : passed ? Color.green : Color.secondary)
+            .accessibilityHidden(true)
+        Text(verbatim: report.repo).font(Typography.repository).lineLimit(1).truncationMode(.middle)
+        Spacer(minLength: 0)
+
+        if report.hasProposedChanges {
+            ValidationLabel(report: report).fixedSize()
+        } else {
+            Text(report.title).font(Typography.detail).foregroundStyle(failed ? Color.red : Color.secondary)
+                .fixedSize()
+        }
     }
 }

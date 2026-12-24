@@ -41,12 +41,14 @@ export const modelID = z
 
 export const thinking = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
+export const runMode = z.enum(['reportOnly', 'manualReview'])
+
 export const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('piModels') }),
   z.strictObject({ action: z.literal('checkSetup') }),
   z.strictObject({ action: z.literal('githubOwner') }),
   z.strictObject({ action: z.literal('repositories') }),
-  z.strictObject({ action: z.literal('status'), profile }),
+  z.strictObject({ action: z.literal('status'), profile, project: id.optional() }),
   z.strictObject({ action: z.literal('details'), profile, id: reportID }),
   z.strictObject({
     action: z.literal('preview'),
@@ -55,6 +57,7 @@ export const request = z.discriminatedUnion('action', [
     provider: providerID,
     model: modelID,
     thinking,
+    runMode,
     preset: z.enum(['react', 'expo', 'node', 'monorepo']),
     prompt: text.refine((value) => Buffer.byteLength(value) <= 8192),
   }),
@@ -96,6 +99,7 @@ export const report = z.object({
   date: z.int().positive().max(253402300799999),
   summary: text.max(4096),
   outcome: z.enum(['preview', 'blocked', 'archived']),
+  runMode: runMode.optional(),
   validationStatus: validationStatus.optional(),
 })
 

@@ -13,13 +13,25 @@ import { join } from 'node:path'
 
 import { z } from 'zod'
 
-import { report, validation, type Preview, type Report, type Validation } from '#src/types/preview'
+import {
+  report,
+  runMode,
+  validation,
+  type Preview,
+  type Report,
+  type Validation,
+} from '#src/types/preview'
 import { PreviewError } from '#src/utils/errors'
 
 const profileFile = z.object({
   format: z.literal('Upkeep-1'),
   projects: z.array(
-    z.object({ id: z.string(), repository: z.string().nullish(), preset: z.string().nullish() })
+    z.object({
+      id: z.string(),
+      repository: z.string().nullish(),
+      preset: z.string().nullish(),
+      runMode: runMode.nullish(),
+    })
   ),
 })
 
@@ -58,7 +70,7 @@ export const checkProject = ({ profile, project, repo, preset }: Preview) => {
   const selected = readProfile(profile).projects.find((item) => item.id === project)
 
   if (selected?.repository !== repo || selected.preset !== preset) {
-    throw new PreviewError('The project changed. Open it again before starting a preview.')
+    throw new PreviewError('The project changed. Open it again before starting a run.')
   }
 }
 
@@ -111,7 +123,7 @@ const summary = (root: string, id: string) => {
   }
 }
 
-export const history = (profile: string) => {
+export const history = (profile: string, project?: string) => {
   const root = reports(profile)
 
   const entries: Report[] = []
@@ -128,7 +140,7 @@ export const history = (profile: string) => {
 
     const entry = summary(root, id)
 
-    if (entry) {
+    if (entry && (project === undefined || entry.report.project === project)) {
       entries.push(entry.report)
     }
   }
@@ -140,12 +152,27 @@ export const history = (profile: string) => {
   }
 
   const { projects } = readProfile(profile)
-  const remaining = new Map(projects.map(({ id, repository }) => [id, repository]))
+  const linked = new Map(projects.map(({ id, repository }) => [id, repository]))
+  const recent = new Set<string>()
+  const completed = new Set<string>()
   const failures = new Map<string, string>()
-  const reviews = new Set<string>()
+  const retained = new Set<string>()
 
   for (const entry of entries) {
-    if (entry.outcome === 'archived' || remaining.get(entry.project) !== entry.repo) {
+    if (entry.outcome === 'archived' || linked.get(entry.project) !== entry.repo) {
+      continue
+    }
+
+    if (entry.runMode === 'reportOnly') {
+      if (project === undefined && !recent.has(entry.project)) {
+        recent.add(entry.project)
+        retained.add(entry.id)
+      }
+
+      continue
+    }
+
+    if (completed.has(entry.project)) {
       continue
     }
 
@@ -157,19 +184,19 @@ export const history = (profile: string) => {
       continue
     }
 
-    remaining.delete(entry.project)
+    completed.add(entry.project)
 
     if (entry.summary === 'Changes proposed') {
-      reviews.add(entry.id)
+      retained.add(entry.id)
       const failure = failures.get(entry.project)
 
       if (failure) {
-        reviews.add(failure)
+        retained.add(failure)
       }
     }
   }
 
-  return entries.filter((entry, index) => index < 50 || reviews.has(entry.id))
+  return entries.filter((entry, index) => index < 50 || retained.has(entry.id))
 }
 
 export const details = (
@@ -212,7 +239,7 @@ export const details = (
     entry.result?.status === 'passed' &&
     (!bytes || hash('sha256', bytes) !== entry.patchSHA256)
   ) {
-    throw new PreviewError('The saved diff differs from the validated patch. Start a new preview.')
+    throw new PreviewError('The saved diff differs from the validated patch. Start a new run.')
   }
 
   const diff = bytes?.toString()
@@ -225,7 +252,7 @@ export const details = (
 }
 
 export const saveReport = (
-  { profile, project, owner, repo }: Preview,
+  { profile, project, owner, repo, runMode }: Preview,
   outcome: 'preview' | 'blocked',
   title: string,
   markdown: string,
@@ -241,6 +268,7 @@ export const saveReport = (
     repo,
     date: Date.now(),
     outcome,
+    runMode,
     summary: title,
     ...(result && { validationStatus: result.status }),
   })
@@ -252,7 +280,7 @@ export const saveReport = (
     Buffer.byteLength(JSON.stringify({ report: entry, markdown, diff, validation: result })) >
       8_388_608
   ) {
-    throw new PreviewError('The preview output is too large or contains unsupported characters.')
+    throw new PreviewError('The run output is too large or contains unsupported characters.')
   }
 
   const folder = join(reports(profile), `preview-${id}`)

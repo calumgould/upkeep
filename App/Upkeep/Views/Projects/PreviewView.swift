@@ -6,6 +6,7 @@ struct PreviewView: View {
     let target: ProjectTarget
     @Binding var path: [Page]
     @State var prompt: String
+    @State var runMode: RunMode
     @State private var owner: String?
     @State private var pi: PiSelection?
     @State private var error: String?
@@ -35,7 +36,10 @@ struct PreviewView: View {
                 .task { await load() }
             }
 
-            SectionLabel("Prompt for this preview only")
+            RunModePicker(selection: $runMode)
+                .help("Change the mode for this run only.")
+
+            SectionLabel("Prompt for this run only")
             PromptField(
                 text: Binding(
                     get: { prompt },
@@ -44,7 +48,7 @@ struct PreviewView: View {
                         model.hasPromptEdits = $0 != target.prompt
                     }
                 ),
-                label: "Preview prompt",
+                label: "Run prompt",
                 limit: 8192
             )
 
@@ -53,7 +57,7 @@ struct PreviewView: View {
             }
 
             Text(
-                "Only preview trusted repositories. Project code runs with network access. Pi may send your prompt, code, commands and output to the model."
+                "Only run checks on trusted repositories. Project code runs with network access. Pi may send your prompt, code, commands and output to the model."
             )
         }
         .font(Typography.detail)
@@ -62,28 +66,23 @@ struct PreviewView: View {
         .padding(Dimens.Spacing.cardInset)
         .card()
 
-        if !model.previewing {
-            if error != nil {
-                Button("Try Again") { error = nil }
-            } else if owner != nil && pi == nil {
-                Button("Choose Model…") { path = [.settings, .piModels] }
-            } else {
-                Button("Start Preview") {
-                    guard let owner, let pi else { return }
+        if error != nil {
+            Button("Try Again") { error = nil }
+        } else if owner != nil && pi == nil {
+            Button("Choose Model…") { path = [.settings, .piModels] }
+        } else {
+            Button("Start Run") {
+                guard let owner, let pi,
+                    model.startRun(project, owner: owner, prompt: prompt, pi: pi, runMode: runMode) != nil
+                else { return }
 
-                    Task {
-                        if let report = await model.preview(project, owner: owner, prompt: prompt, pi: pi) {
-                            model.hasPromptEdits = false
-                            path = [.history, .maintenance(report)]
-                        }
-                    }
-                }
-                .buttonStyle(.glassProminent)
-                .disabled(
-                    owner == nil || pi == nil || !model.canStart || model.refreshing
-                        || !MaintenancePrompts.validPreview(prompt)
-                )
+                model.hasPromptEdits = false
+                path = []
             }
+            .buttonStyle(.glassProminent)
+            .disabled(
+                owner == nil || pi == nil || !model.canRun(project) || !MaintenancePrompts.validPreview(prompt)
+            )
         }
     }
 

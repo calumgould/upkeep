@@ -36,6 +36,7 @@ struct MaintenanceClient: Sendable {
         var project: String?
         var repo: String?
         var preset: Preset?
+        var runMode: RunMode?
         var owner: String?
         var prompt: String?
         var provider: String?
@@ -102,9 +103,14 @@ struct MaintenanceClient: Sendable {
         try await send(Request(action: .piModels))
     }
 
-    func preview(_ profile: Profile, project: Project, owner: String, prompt: String, pi: PiSelection) async throws
-        -> ReportSummary
-    {
+    func preview(
+        _ profile: Profile,
+        project: Project,
+        owner: String,
+        prompt: String,
+        pi: PiSelection,
+        runMode: RunMode
+    ) async throws -> ReportSummary {
         struct Preview: Decodable { let report: ReportSummary }
 
         guard validOwner(owner), MaintenancePrompts.validPreview(prompt),
@@ -118,6 +124,7 @@ struct MaintenanceClient: Sendable {
             project: project.id,
             repo: target.repo,
             preset: target.preset,
+            runMode: runMode,
             owner: owner,
             prompt: prompt,
             provider: pi.model.provider,
@@ -127,19 +134,22 @@ struct MaintenanceClient: Sendable {
         let preview: Preview = try await send(request)
         let report = preview.report
 
-        guard report.valid, report.owner == owner, report.repo == target.repo, report.project == project.id else {
-            throw ServiceError.response
-        }
+        guard report.valid, report.owner == owner, report.repo == target.repo, report.project == project.id,
+            report.runMode == runMode, report.outcome != .archived
+        else { throw ServiceError.response }
 
         return report
     }
 
-    func reports(in profile: Profile) async throws -> [ReportSummary] {
+    func reports(in profile: Profile, project: Project.ID? = nil) async throws -> [ReportSummary] {
         struct History: Decodable { let reports: [ReportSummary] }
-        let history: History = try await send(Request(action: .status, profile: profile.folder.path))
+        let request = Request(action: .status, profile: profile.folder.path, project: project)
+        let history: History = try await send(request)
         let reports = history.reports
 
-        guard reports.allSatisfy(\.valid), Set(reports.map(\.id)).count == reports.count else {
+        guard reports.allSatisfy({ $0.valid && (project == nil || $0.project == project) }),
+            Set(reports.map(\.id)).count == reports.count
+        else {
             throw ServiceError.response
         }
 

@@ -1,6 +1,6 @@
-# Preview engine
+# Upkeep engine
 
-This TypeScript engine downloads repositories and gives Pi a disposable workspace for the [Upkeep Mac app](../README.md). It checks proposed changes in a fresh container and saves reports.
+This TypeScript engine downloads repositories and gives Pi a disposable workspace for the [Upkeep Mac app](../README.md). Both [run modes](../docs/projects.md#run-modes) check proposed changes in a fresh container and save reports. Only **Manual review** updates the review queue.
 
 ## Local setup
 
@@ -14,4 +14,4 @@ corepack yarn build
 
 The tests use fixtures. They don’t need a GitHub account, Pi or Apple Container.
 
-See [How previews work](../docs/engine.md) and [Build and test](../docs/setup.md#build-and-test).
+See [How runs work](../docs/engine.md) and [Build and test](../docs/setup.md#build-and-test).

@@ -22,7 +22,7 @@ const handle = (command: z.infer<typeof request>) => {
     case 'repositories':
       return repositories()
     case 'status':
-      return { reports: history(command.profile) }
+      return { reports: history(command.profile, command.project) }
     case 'details':
       return details(command.profile, command.id)
     case 'preview':
@@ -34,7 +34,7 @@ try {
   process.umask(0o077)
 
   if (process.argv.length !== 3 || process.argv[2] !== '--app') {
-    throw new PreviewError('Start a preview from Upkeep.')
+    throw new PreviewError('Start a run from Upkeep.')
   }
 
   const command = request.parse(JSON.parse(readFileSync(0, 'utf8')))

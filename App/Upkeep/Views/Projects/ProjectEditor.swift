@@ -5,17 +5,23 @@ struct ProjectButton: View {
     let model: Dashboard
     var project: Project?
 
+    private var available: Bool {
+        guard let project else { return model.canStart }
+
+        return model.canStart && !model.runningProjects.contains(project.id)
+    }
+
     var body: some View {
         IconButton(
             title: project == nil ? "Add Project…" : "Edit Project…",
             symbol: project == nil ? "plus" : "pencil"
         ) {
-            guard model.canStart else { return }
+            guard available else { return }
 
             model.draft = project ?? Project()
         }
         .keyboardShortcut(project == nil ? "n" : "e")
-        .disabled(!model.canStart)
+        .disabled(!available)
     }
 }
 

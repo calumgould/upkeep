@@ -172,7 +172,7 @@ const runPi = (request: Preview, scratch: string, container: string) => {
           current.accountId !== login.accountId ||
           current.access !== login.access
     ) {
-      throw new PreviewError('Your Pi account changed. Start a new preview.')
+      throw new PreviewError('Your Pi account changed. Start a new run.')
     }
 
     return piSummary(output, request)
@@ -181,7 +181,7 @@ const runPi = (request: Preview, scratch: string, container: string) => {
       throw error
     }
 
-    throw new PreviewError('Pi couldn’t complete the preview. Check your CLI and sign-in.')
+    throw new PreviewError('Pi couldn’t complete the run. Check your CLI and sign-in.')
   } finally {
     rmSync(temporary, { force: true })
   }
