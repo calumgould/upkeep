@@ -9,7 +9,8 @@ struct ProjectList: View {
         let list = RowList(items: model.projects) { project in
             let latest = model.latest(for: project)
             let needsReview = pending.contains(project.id)
-            let status = latest?.hasProposedChanges == true && !needsReview ? nil : latest?.title
+            let status =
+                latest?.hasProposedChanges == true && !needsReview ? latest?.delivery?.title : latest?.title
             let running = model.runningProjects.contains(project.id)
             let summary: String =
                 if running {

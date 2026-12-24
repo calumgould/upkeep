@@ -5,7 +5,7 @@ Use an Apple silicon Mac with macOS 27 or later. If an older build has automatio
 ## Tools
 
 - Install a stable Node.js 26.x release with Homebrew, the Node installer or nvm.
-- Sign in to `github.com` with GitHub CLI. Use the personal account that owns the repositories you want to preview.
+- Sign in to `github.com` with GitHub CLI. Use the personal account that owns the repositories you want to preview. Report-only runs and manual previews only need read access. To open pull requests, the account also needs write access to **Contents** and **Pull requests** for the repository.
 - Install the Pi CLI globally with npm. Use a stable 1.x release from 1.11.0 onwards. Sign in with `/login` or save a literal API key for a built-in provider. Choose a default model with `/model` and press Ctrl+S.
 - Install Apple Container at `/usr/local/bin/container`. Upkeep was tested with version 1.8. Start the service and download the image as shown in the [setup steps](../README.md#setup).
 

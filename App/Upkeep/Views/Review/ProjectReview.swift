@@ -24,7 +24,9 @@ struct ProjectReview: View {
             }
         }
 
-        if let report = model.latest(for: project), !report.hasProposedChanges {
+        if let report = model.latest(for: project),
+            !report.hasProposedChanges || report.delivery?.completed == true
+        {
             MaintenanceRow(report: report) { path.append(.maintenance(report)) }
         }
 

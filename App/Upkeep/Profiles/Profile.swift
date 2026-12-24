@@ -54,6 +54,13 @@ struct Profile {
     }
 }
 
+struct PullRequestTarget: Codable, Equatable {
+    let owner: String
+    let repo: String
+    let ownerID: Int
+    let repositoryID: Int
+}
+
 struct ProfileStore {
     let root: URL
     var folder: URL { root.appending(path: "Profile", directoryHint: .isDirectory) }
@@ -89,6 +96,31 @@ struct ProfileStore {
         }
 
         return try Profile.open(folder)
+    }
+
+    private var pullRequestFile: URL { root.appending(path: "approved-pull-requests.json") }
+
+    private func pullRequestApprovals() throws -> (targets: [PullRequestTarget], contents: Data?) {
+        do {
+            let contents = try LocalFile.read(pullRequestFile, limit: 1_048_576)
+            return (try JSONDecoder().decode([PullRequestTarget].self, from: contents), contents)
+        } catch POSIXError.ENOENT {
+            return ([], nil)
+        } catch {
+            throw ServiceError.message("Couldn’t read pull request approvals on this Mac.")
+        }
+    }
+
+    func allowsPullRequests(for target: PullRequestTarget) throws -> Bool {
+        try pullRequestApprovals().targets.contains(target)
+    }
+
+    func approvePullRequests(for target: PullRequestTarget) throws {
+        var approvals = try pullRequestApprovals()
+        approvals.targets.removeAll { $0.repositoryID == target.repositoryID }
+        approvals.targets.append(target)
+        let data = try JSONEncoder().encode(approvals.targets)
+        try LocalFile.write(data, to: pullRequestFile, replacing: approvals.contents)
     }
 
     mutating func approve(_ editor: Editor?) throws {

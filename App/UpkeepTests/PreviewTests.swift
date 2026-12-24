@@ -172,6 +172,42 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     )
 }
 
+@MainActor @Test func automaticPullRequestsNeedLocalApprovalAndOnlyApplyToTheSelectedRun() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let target = PullRequestTarget(owner: "example", repo: "app", ownerID: 7, repositoryID: 12)
+    var opened = result(1, runMode: .pullRequest)
+    opened.validationStatus = .passed
+    opened.delivery = Delivery(state: .opened, number: 71)
+    let reply = String(decoding: try JSONEncoder().encode(["report": opened]), as: UTF8.self)
+    let fixture = try Fixture([reply, history(opened)])
+    let client = MaintenanceClient(exchange: fixture.exchange)
+    let model = Dashboard(root: root, service: client)
+    try model.save(project)
+
+    func run(_ dashboard: Dashboard) -> Task<ReportSummary?, Never>? {
+        dashboard.startRun(
+            project,
+            owner: "example",
+            prompt: "Check",
+            pi: pi,
+            runMode: .pullRequest,
+            approval: target
+        )
+    }
+
+    #expect(run(model) == nil)
+    try model.approvePullRequests(for: target)
+    let reopened = Dashboard(root: root, service: client)
+    let task = try #require(run(reopened))
+    let completed = await task.value
+    #expect(completed == opened && reopened.changesToReview.isEmpty)
+    #expect(reopened.projects.first?.defaultRunMode == .reportOnly)
+    let bytes = try #require(await fixture.requests.first)
+    let input = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+    #expect((input?["approval"] as? [String: Any])?["repositoryID"] as? Int == 12)
+}
+
 @Test func savedValidationAcceptsOtherScriptNamesButRejectsUnsafeNames() {
     func passed(_ name: String) -> ValidationResult {
         ValidationResult(
@@ -379,7 +415,28 @@ private func history(_ reports: ReportSummary...) throws -> String {
     model.setReviewDismissed(false, for: proposal)
     await model.refresh()
     #expect(model.changesToReview == [proposal] && model.mark == .issue)
-    #expect(model.latestManualRun == proposal && model.status == "Run failed · app")
+    #expect(model.latestReviewRun == proposal && model.status == "Run failed · app")
+}
+
+@MainActor @Test func completingAPullRequestDoesNotRestoreAnOlderManualProposal() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = Dashboard(root: root, service: .bundled)
+    try model.save(project)
+    model.record(result(1, runMode: .manualReview))
+    var proposal = result(2, runMode: .pullRequest)
+    proposal.validationStatus = .passed
+    model.record(proposal)
+    #expect(model.changesToReview == [proposal])
+
+    proposal.delivery = Delivery(state: .pending, message: "Check GitHub.")
+    model.record(proposal)
+    #expect(model.changesToReview == [proposal])
+
+    proposal.delivery = Delivery(state: .opened, number: 71)
+    model.record(proposal)
+    #expect(model.currentProposals.isEmpty && model.recentReports.isEmpty)
+    #expect(model.reports.count == 2 && model.reports.first == proposal)
 }
 
 @MainActor @Test func recentReportsStaySeparateFromReviewsAndOnlyDismissTheLatestResult() async throws {

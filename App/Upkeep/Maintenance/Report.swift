@@ -63,16 +63,19 @@ struct ReportSummary: Codable, Hashable, Identifiable {
     let summary: String
     var validationStatus: ValidationStatus?
     var runMode: RunMode?
+    var delivery: Delivery?
 
     var effectiveRunMode: RunMode { runMode ?? .manualReview }
-    var isManualRun: Bool { outcome != .archived && effectiveRunMode == .manualReview }
+    var isReviewRun: Bool { outcome != .archived && effectiveRunMode != .reportOnly }
 
     var validationTitle: String { (validationStatus ?? .notValidated).title }
 
     var hasProposedChanges: Bool { outcome == .preview && summary == "Changes proposed" }
 
     var displaySummary: String {
-        hasProposedChanges && effectiveRunMode == .reportOnly ? "Diff saved" : summary
+        if let delivery { return delivery.title }
+
+        return hasProposedChanges && effectiveRunMode == .reportOnly ? "Diff saved" : summary
     }
 
     var title: String {
@@ -90,7 +93,8 @@ struct ReportSummary: Codable, Hashable, Identifiable {
     static func validID(_ id: String) -> Bool { id.wholeMatch(of: /[a-f0-9]{64}/) != nil }
 
     var valid: Bool {
-        (validationStatus == nil || hasProposedChanges) && Self.validID(id) && Project.validID(project)
+        (delivery == nil || (isReviewRun && hasProposedChanges && delivery?.valid == true))
+            && (validationStatus == nil || hasProposedChanges) && Self.validID(id) && Project.validID(project)
             && validOwner(owner)
             && Project.validRepository(repo) && (1...253_402_300_799_999).contains(date) && validText(summary)
     }
@@ -106,6 +110,7 @@ struct ReportDetails: Codable {
     let markdown: String
     let diff: String?
     var validation: ValidationResult?
+    var patchSHA256: String?
 
     func filesForEditor(in profile: Profile) -> [URL]? {
         guard let markdown = savedFile(.report, in: profile) else { return nil }

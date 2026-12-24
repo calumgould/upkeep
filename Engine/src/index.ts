@@ -3,12 +3,13 @@ import { readFileSync } from 'node:fs'
 import type { z } from 'zod'
 
 import { piModels } from '#src/agents/piModels'
-import { githubOwner, repositories } from '#src/integrations/github'
+import { githubOwner, mainBranch, repositories } from '#src/integrations/github'
 import { details, history } from '#src/storage/reports'
 import { request } from '#src/types/preview'
 import { messageFor, PreviewError } from '#src/utils/errors'
 
 import preview from './preview.ts'
+import review from './review.ts'
 import checkSetup from './setup.ts'
 
 const handle = (command: z.infer<typeof request>) => {
@@ -19,12 +20,21 @@ const handle = (command: z.infer<typeof request>) => {
       return checkSetup()
     case 'githubOwner':
       return { owner: githubOwner() }
+    case 'pullRequestTarget': {
+      const { owner, repo } = command
+      const { user, repositoryID } = mainBranch(owner, repo)
+
+      return { owner, repo, ownerID: user.id, repositoryID }
+    }
     case 'repositories':
       return repositories()
     case 'status':
       return { reports: history(command.profile, command.project) }
     case 'details':
       return details(command.profile, command.id)
+    case 'prepareReview':
+    case 'confirmReview':
+      return review(command)
     case 'preview':
       return { report: preview(command) }
   }

@@ -3,26 +3,49 @@ import { mkdtempDisposableSync } from 'node:fs'
 import runPi from '#src/agents/pi'
 import previewInContainer, { withWorkspace } from '#src/integrations/container'
 import { snapshot } from '#src/integrations/github'
-import { checkProject, saveReport } from '#src/storage/reports'
-import type { Preview } from '#src/types/preview'
-import { messageFor } from '#src/utils/errors'
+import { changedFiles } from '#src/integrations/pullRequest'
+import { checkApproval, checkProject, saveReport } from '#src/storage/reports'
+import { runModeTitle, type Preview } from '#src/types/preview'
+import type { Change } from '#src/types/review'
+import { messageFor, PreviewError } from '#src/utils/errors'
 
+import { publishValidated } from './review.ts'
 import { validateProposal, validationMarkdown } from './validation.ts'
 
 const run = (request: Preview) => {
   using scratch = mkdtempDisposableSync('/private/tmp/upkeep-')
 
-  const { sha, archive } = snapshot(request.owner, request.repo)
+  const { approval } = request
+
+  if (approval) {
+    checkApproval(request.profile, approval)
+  }
+
+  const { sha, archive, user, repositoryID } = snapshot(request.owner, request.repo)
+
+  if (approval && (approval.ownerID !== user.id || approval.repositoryID !== repositoryID)) {
+    throw new PreviewError('The GitHub account or repository changed. Start a new run.')
+  }
 
   const { response, diff } = previewInContainer(scratch.path, archive, (name) =>
     runPi(request, scratch.path, name)
   )
 
+  let changes: Change[] = []
   const validation = diff
-    ? validateProposal(sha, diff, (task) => withWorkspace(scratch.path, archive, task))
+    ? validateProposal(
+        sha,
+        diff,
+        (task) => withWorkspace(scratch.path, archive, task),
+        (workspace) => {
+          if (approval) {
+            changes = changedFiles(workspace)
+          }
+        }
+      )
     : undefined
 
-  return { sha, diff, validation, ...response }
+  return { sha, diff, validation, changes, ...response }
 }
 
 const preview = (request: Preview) => {
@@ -37,7 +60,7 @@ const preview = (request: Preview) => {
     const duration = elapsed < 1000 ? `${elapsed} ms` : `${(elapsed / 1000).toFixed(1)} s`
 
     return [
-      `Run mode: ${request.runMode === 'reportOnly' ? 'Report only' : 'Manual review'}`,
+      `Run mode: ${runModeTitle[request.runMode]}`,
       `Pi provider: ${request.provider}`,
       `Pi model: ${request.model}`,
       actual ? `Thinking: ${actual}` : `Requested thinking: ${request.thinking}`,
@@ -45,18 +68,24 @@ const preview = (request: Preview) => {
     ].join('\n')
   }
 
+  let result
+  let report
+
   try {
-    const { sha, diff, summary, thinkingLevel, validation } = run(request)
+    result = run(request)
+    const { sha, diff, summary, thinkingLevel, validation } = result
     const title = diff ? 'Changes proposed' : 'No changes made'
     const checks = validation ? `${validationMarkdown(validation)}\n\n` : ''
     const markdown = `${heading}\n\nCommit: ${sha}\n${metadata(thinkingLevel)}\n\n${checks}## Pi summary\n\n${summary}\n`
 
-    return saveReport(request, 'preview', title, markdown, diff, validation)
+    report = saveReport(request, 'preview', title, markdown, diff, validation)
   } catch (error) {
     const markdown = `${heading}\n\n${metadata()}\n\n## Run failed\n\n${messageFor(error)}\n`
 
     return saveReport(request, 'blocked', 'Run failed', markdown)
   }
+
+  return publishValidated(request, report, result)
 }
 
 export default preview

@@ -76,7 +76,8 @@ const installs = {
 export const validateProposal = (
   baseSHA: string,
   patch: string,
-  inWorkspace: (task: (workspace: Workspace) => void) => void
+  inWorkspace: (task: (workspace: Workspace) => void) => void,
+  inspectPatch?: (workspace: Workspace) => void
 ): Validation => {
   const result: Validation = {
     baseSHA,
@@ -143,6 +144,7 @@ export const validateProposal = (
         throw new PreviewError('The proposal switches lockfiles. Keep the original lockfile type.')
       }
 
+      inspectPatch?.(workspace)
       result.manager = manager
       const tree = git('write-tree').trim()
       const command =

@@ -37,9 +37,12 @@ Upkeep skips links, hidden folders and common dependency and build folders. It c
 Choose **Run mode** below **Project type** when you add or edit a project. This setting is hidden for **Local only**. New projects start in **Report only**. Projects without a saved mode keep **Manual review**.
 
 - **Report only** saves the result in **History** and shows it under **Recent reports**. It leaves pending reviews alone, even if Pi finds no changes.
-- **Manual review** also puts proposed changes in **Changes to review** on the dashboard and project screen.
+- **Manual review** queues proposed changes under **Changes to review**. You can apply a validated patch locally or open a pull request.
+- **Open Pull Request** automatically opens a ready-for-review PR against `main` when a supported patch passes validation. This includes source repairs. Upkeep never merges the PR or changes your checkout.
 
-Both modes use Pi and the same automatic checks. Both save a report and any diff. Neither changes your checkout or publishes changes.
+The first time you start an **Open Pull Request** run, check the account and repository and choose **Allow and Start Run**. This lets Upkeep create branches and PRs for that repository on this Mac. They can trigger GitHub workflows. Closing the panel doesn’t stop the run.
+
+Approval applies only to **Open Pull Request** runs. Choose **Report only** or **Manual review** to prevent automatic publishing. Copying a profile to another Mac doesn’t transfer approval. Upkeep never publishes an earlier report automatically.
 
 ## Prompts and models
 
@@ -69,7 +72,9 @@ If there’s no root `package.json` or no matching script, Upkeep skips the inst
 
 **Recent reports** shows the latest **Report only** result per linked project. Click a row to open the report. Click **×** to hide it until that project finishes another report-only run. The report stays in History.
 
-**Changes to review** lists the latest manual proposal for each linked project, newest first. A successful **Manual review** run replaces the previous proposal or clears it if there are no changes. A failed run leaves the proposal in place.
+**Changes to review** lists the latest outstanding proposal for each linked project, newest first. A new proposal replaces the previous one. If Upkeep opens a PR or finds no changes, the queue clears for that project. A failed run leaves the previous proposal in place.
+
+For automatic PRs, open the project or **History** and choose the report to find **View on GitHub**. If a patch fails validation or Upkeep can’t open the PR, check the report under **Changes to review**.
 
 Use the clock on a project to see its latest 50 runs. The dashboard clock or **⌘Y** opens History for all projects. Both include older current reviews. **Diff saved** and **Changes proposed** both mean the run produced a diff. **No changes made** means it didn’t. These results are separate from Pi’s summary.
 
@@ -82,6 +87,17 @@ Click **×** beside a proposal or **Dismiss Review** in the report to hide it. T
 **Open in Editor** opens `report.md` and, when present, `change.diff` in the editor you chose in **Settings**. Otherwise, macOS uses the default app for each file type. **Actions** (…) lets you show the report in Finder, copy the report or copy the diff. Check for sensitive information before sharing.
 
 Reports include the run mode, provider, model, thinking level and duration. If Pi doesn’t report a thinking level, Upkeep labels the requested level. If Pi fails, Upkeep saves an error report without a partial diff.
+
+## Apply changes
+
+Open the current proposal and inspect the diff in your editor. Wait for active runs to finish. Only proposals marked **Validation passed** can proceed. For **Manual review**, choose **Apply Changes…** and select an action. For earlier PR proposals awaiting confirmation, use **Open Pull Request…** in the report.
+
+- **Apply Locally…** requires a linked, clean checkout on `main` at the reviewed commit. Its `origin` must match the GitHub repository. Finish any Git operation and move or commit untracked files first. Upkeep leaves the changes unstaged and uncommitted.
+- **Open Pull Request…** doesn’t need a checkout. Check the title, new branch and changed files. Confirming creates a ready-for-review pull request against `main`. Upkeep never merges it. The branch and pull request can trigger GitHub workflows.
+
+Upkeep checks the GitHub account and `main`, then validates the saved patch again without Pi. Check the destination and files before confirming. If `main` moved, start a new run.
+
+After success, the proposal leaves the queue. Open **History** for the outcome and pull request link. If the outcome is unclear, check `git status` or look for the named branch and pull request on GitHub. Upkeep won’t repeat the write or remove the branch. Resolve any partial changes before starting another run.
 
 ## Profile and reports
 

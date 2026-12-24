@@ -41,26 +41,69 @@ export const modelID = z
 
 export const thinking = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
-export const runMode = z.enum(['reportOnly', 'manualReview'])
+export const runMode = z.enum(['reportOnly', 'manualReview', 'pullRequest'])
+
+export const runModeTitle = {
+  reportOnly: 'Report only',
+  manualReview: 'Manual review',
+  pullRequest: 'Open Pull Request',
+}
+
+export const pullRequestTarget = z.strictObject({
+  owner: ownerName,
+  repo: repositoryName,
+  ownerID: z.int().positive(),
+  repositoryID: z.int().positive(),
+})
+
+const review = {
+  profile,
+  ...target,
+  id: reportID,
+  baseSHA: z.string().regex(/^[a-f0-9]{40}$/),
+  patchSHA256: z.hash('sha256'),
+  destination: z.enum(['local', 'pullRequest']),
+}
+
+export const delivery = z.discriminatedUnion('state', [
+  z.object({ state: z.literal('pending'), message: text }),
+  z.object({ state: z.literal('failed'), message: text }),
+  z.object({ state: z.literal('applied') }),
+  z.object({ state: z.literal('opened'), number: z.int().positive() }),
+])
 
 export const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('piModels') }),
   z.strictObject({ action: z.literal('checkSetup') }),
   z.strictObject({ action: z.literal('githubOwner') }),
+  z.strictObject({
+    action: z.literal('pullRequestTarget'),
+    owner: ownerName,
+    repo: repositoryName,
+  }),
   z.strictObject({ action: z.literal('repositories') }),
   z.strictObject({ action: z.literal('status'), profile, project: id.optional() }),
   z.strictObject({ action: z.literal('details'), profile, id: reportID }),
-  z.strictObject({
-    action: z.literal('preview'),
-    profile,
-    ...target,
-    provider: providerID,
-    model: modelID,
-    thinking,
-    runMode,
-    preset: z.enum(['react', 'expo', 'node', 'monorepo']),
-    prompt: text.refine((value) => Buffer.byteLength(value) <= 8192),
-  }),
+  z.strictObject({ action: z.literal('prepareReview'), ...review }),
+  z.strictObject({ action: z.literal('confirmReview'), ...review, confirmation: z.hash('sha256') }),
+  z
+    .strictObject({
+      action: z.literal('preview'),
+      profile,
+      ...target,
+      provider: providerID,
+      model: modelID,
+      thinking,
+      runMode,
+      approval: pullRequestTarget.optional(),
+      preset: z.enum(['react', 'expo', 'node', 'monorepo']),
+      prompt: text.refine((value) => Buffer.byteLength(value) <= 8192),
+    })
+    .refine(({ runMode, owner, repo, approval }) =>
+      runMode === 'pullRequest'
+        ? approval?.owner === owner && approval.repo === repo
+        : approval === undefined
+    ),
 ])
 
 const scriptName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/)
@@ -101,8 +144,11 @@ export const report = z.object({
   outcome: z.enum(['preview', 'blocked', 'archived']),
   runMode: runMode.optional(),
   validationStatus: validationStatus.optional(),
+  delivery: delivery.optional(),
 })
 
+export type Review = Extract<z.infer<typeof request>, { action: 'prepareReview' | 'confirmReview' }>
+export type Delivery = z.infer<typeof delivery>
 export type Preview = Extract<z.infer<typeof request>, { action: 'preview' }>
 export type Report = z.infer<typeof report>
 export type Validation = z.infer<typeof validation>

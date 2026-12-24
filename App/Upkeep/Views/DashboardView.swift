@@ -16,7 +16,7 @@ struct DashboardView: View {
         if let issue = model.statusIssue {
             Label(issue, systemImage: "exclamationmark.triangle")
                 .font(Typography.detail).fixedSize(horizontal: false, vertical: true)
-        } else if let report = model.latestManualRun, !report.hasProposedChanges {
+        } else if let report = model.latestReviewRun, !report.hasProposedChanges {
             MaintenanceRow(report: report) { path.append(.maintenance(report)) }
         }
 
@@ -67,7 +67,7 @@ struct ReportSection: View {
 
     private func row(_ report: ReportSummary) -> some View {
         let shape = RoundedRectangle(cornerRadius: Dimens.Radius.row)
-        let review = report.isManualRun
+        let review = report.isReviewRun
         let tint = review ? Color.accentColor : Color.secondary
         let dismiss = review ? "Dismiss Review" : "Dismiss Report"
         let date = report.timestamp.formatted(date: .abbreviated, time: .shortened)
@@ -83,7 +83,14 @@ struct ReportSection: View {
                         VStack(alignment: .leading, spacing: Dimens.Spacing.tight) {
                             Text(verbatim: report.repo)
                                 .font(Typography.repository).lineLimit(1).truncationMode(.middle)
-                            ValidationLabel(report: report)
+                            if let delivery = report.delivery {
+                                Text(delivery.title).font(Typography.detail).foregroundStyle(.red)
+                            } else if report.effectiveRunMode == .pullRequest && report.validationStatus == .passed
+                            {
+                                Text("Confirm pull request").font(Typography.detail).foregroundStyle(.secondary)
+                            } else {
+                                ValidationLabel(report: report)
+                            }
                         }
                         Spacer(minLength: 0)
                         Text(date).font(Typography.detail).foregroundStyle(.secondary).fixedSize()

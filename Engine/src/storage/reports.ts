@@ -14,28 +14,33 @@ import { join } from 'node:path'
 import { z } from 'zod'
 
 import {
+  delivery,
+  pullRequestTarget,
   report,
   runMode,
   validation,
   type Preview,
   type Report,
+  type Review,
   type Validation,
 } from '#src/types/preview'
 import { PreviewError } from '#src/utils/errors'
 
 const profileFile = z.object({
   format: z.literal('Upkeep-1'),
+  dismissedReviewIDs: z.array(z.string()).nullish(),
   projects: z.array(
     z.object({
       id: z.string(),
       repository: z.string().nullish(),
       preset: z.string().nullish(),
+      path: z.string().nullish(),
       runMode: runMode.nullish(),
     })
   ),
 })
 
-const read = (path: string, limit: number) => {
+export const readReportFile = (path: string, limit: number) => {
   const stat = lstatSync(path)
 
   if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit || realpathSync(path) !== path) {
@@ -56,7 +61,32 @@ const reports = (profile: string) => {
 }
 
 const readProfile = (profile: string) =>
-  profileFile.parse(JSON.parse(read(join(profile, 'Upkeep.json'), 8_388_608).toString()))
+  profileFile.parse(JSON.parse(readReportFile(join(profile, 'Upkeep.json'), 8_388_608).toString()))
+
+export const checkApproval = (profile: string, target: z.infer<typeof pullRequestTarget>) => {
+  const path = join(profile, '..', 'approved-pull-requests.json')
+
+  try {
+    const saved = JSON.parse(readReportFile(path, 1_048_576).toString())
+    const approvals = z.array(pullRequestTarget).parse(saved)
+
+    if (
+      approvals.some(
+        (item) =>
+          item.owner === target.owner &&
+          item.repo === target.repo &&
+          item.ownerID === target.ownerID &&
+          item.repositoryID === target.repositoryID
+      )
+    ) {
+      return
+    }
+  } catch {
+    throw new PreviewError('Could not read pull request approvals on this Mac.')
+  }
+
+  throw new PreviewError('Approve automatic pull requests for this repository on this Mac.')
+}
 
 export const checkProject = ({ profile, project, repo, preset }: Preview) => {
   const folder = reports(profile)
@@ -74,17 +104,34 @@ export const checkProject = ({ profile, project, repo, preset }: Preview) => {
   }
 }
 
-const savedReport = report.omit({ validationStatus: true }).extend({
+const savedReport = report.omit({ validationStatus: true, delivery: true }).extend({
   hasDiff: z.boolean().optional(),
   patchSHA256: z.hash('sha256').optional().catch(undefined),
 })
+
+const readDelivery = (folder: string) => {
+  const path = join(folder, 'delivery.json')
+
+  try {
+    if (!lstatSync(path, { throwIfNoEntry: false })) {
+      return undefined
+    }
+
+    return delivery.parse(JSON.parse(readReportFile(path, 16_384).toString()))
+  } catch {
+    return {
+      state: 'pending' as const,
+      message: 'Check the destination. Upkeep could not read the result.',
+    }
+  }
+}
 
 const summary = (root: string, id: string) => {
   for (const prefix of ['preview', 'maintenance']) {
     const folder = join(root, `${prefix}-${id}`)
 
     try {
-      const saved = JSON.parse(read(join(folder, 'report.json'), 512_000).toString())
+      const saved = JSON.parse(readReportFile(join(folder, 'report.json'), 512_000).toString())
 
       const archived = prefix === 'maintenance'
 
@@ -112,6 +159,12 @@ const summary = (root: string, id: string) => {
 
         if (result) {
           entry.validationStatus = result.status
+        }
+
+        const outcome = entry.runMode === 'reportOnly' ? undefined : readDelivery(folder)
+
+        if (outcome) {
+          entry.delivery = outcome
         }
       }
 
@@ -186,7 +239,10 @@ export const history = (profile: string, project?: string) => {
 
     completed.add(entry.project)
 
-    if (entry.summary === 'Changes proposed') {
+    if (
+      entry.summary === 'Changes proposed' &&
+      !['applied', 'opened'].includes(entry.delivery?.state ?? '')
+    ) {
       retained.add(entry.id)
       const failure = failures.get(entry.project)
 
@@ -207,6 +263,7 @@ export const details = (
   markdown: string
   diff?: string | undefined
   validation?: Validation
+  patchSHA256?: string | undefined
 } => {
   const entry = summary(reports(profile), id)
 
@@ -216,7 +273,7 @@ export const details = (
 
   const { folder, report, expectsDiff } = entry
 
-  const markdown = read(join(folder, 'report.md'), 512_000).toString()
+  const markdown = readReportFile(join(folder, 'report.md'), 512_000).toString()
 
   if (report.outcome === 'blocked') {
     return { report, markdown }
@@ -227,7 +284,7 @@ export const details = (
 
   try {
     if (expectsDiff || lstatSync(patch, { throwIfNoEntry: false })) {
-      bytes = read(patch, 4_194_304)
+      bytes = readReportFile(patch, 4_194_304)
     }
   } catch {
     throw new PreviewError(
@@ -248,7 +305,56 @@ export const details = (
     throw new PreviewError('The saved diff is empty.')
   }
 
-  return { report, markdown, diff, ...(entry.result && { validation: entry.result }) }
+  return {
+    report,
+    markdown,
+    diff,
+    ...(entry.result && { validation: entry.result }),
+    ...(entry.patchSHA256 && { patchSHA256: entry.patchSHA256 }),
+  }
+}
+
+export const currentReview = (request: Review) => {
+  const { profile, project, repo, owner, id, destination } = request
+  const settings = readProfile(profile)
+  const selected = settings.projects.find((item) => item.id === project)
+  const latest = history(profile, project).find(
+    (entry) => entry.repo === repo && entry.runMode !== 'reportOnly' && entry.outcome === 'preview'
+  )
+
+  if (
+    selected?.repository !== repo ||
+    !selected.preset ||
+    !['react', 'expo', 'node', 'monorepo'].includes(selected.preset) ||
+    latest?.id !== id ||
+    latest.owner !== owner ||
+    latest.delivery ||
+    settings.dismissedReviewIDs?.includes(id) ||
+    (latest.runMode === 'pullRequest' && destination !== 'pullRequest')
+  ) {
+    throw new PreviewError('This review is no longer available. Refresh and check the project.')
+  }
+
+  const { report: saved, validation: result, diff, patchSHA256 } = details(profile, id)
+
+  if (
+    !diff ||
+    saved.delivery ||
+    saved.validationStatus !== 'passed' ||
+    result?.baseSHA !== request.baseSHA ||
+    patchSHA256 !== request.patchSHA256
+  ) {
+    throw new PreviewError('The patch must match a passing validation. Start a new run.')
+  }
+
+  const folder = join(reports(profile), `preview-${id}`)
+  const checkout = destination === 'local' ? selected.path : undefined
+
+  if (destination === 'local' && !checkout) {
+    throw new PreviewError('Link a local folder before applying changes.')
+  }
+
+  return { folder, checkout, diff }
 }
 
 export const saveReport = (

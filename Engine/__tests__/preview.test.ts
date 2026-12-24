@@ -14,7 +14,14 @@ import test from 'node:test'
 
 import { piSummary } from '#src/agents/pi'
 import { eligible, repositories } from '#src/integrations/github'
-import { checkProject, details, history, saveReport } from '#src/storage/reports'
+import {
+  checkApproval,
+  checkProject,
+  currentReview,
+  details,
+  history,
+  saveReport,
+} from '#src/storage/reports'
 import { request, validation, type Preview, type Validation } from '#src/types/preview'
 
 const preview: Preview = {
@@ -70,6 +77,27 @@ test('only explicit previews of a named repository can start work', () => {
   ]) {
     assert(!request.safeParse({ ...preview, ...fields }).success)
   }
+})
+
+test('automatic PRs require matching account and repository approval outside the profile', () => {
+  using folder = mkdtempDisposableSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  const profile = join(folder.path, 'Profile')
+  mkdirSync(profile)
+  const approval = { owner: preview.owner, repo: preview.repo, ownerID: 7, repositoryID: 12 }
+  const run = { ...preview, profile, runMode: 'pullRequest' }
+
+  assert(!request.safeParse(run).success)
+  assert(!request.safeParse({ ...preview, approval }).success)
+  assert(!request.safeParse({ ...run, approval, repo: 'other' }).success)
+  assert(request.safeParse({ ...run, approval }).success)
+
+  const file = 'approved-pull-requests.json'
+  writeFileSync(join(profile, file), JSON.stringify([approval]))
+  assert.throws(() => checkApproval(profile, approval))
+  writeFileSync(join(folder.path, file), JSON.stringify([approval]))
+  checkApproval(profile, approval)
+  assert.throws(() => checkApproval(profile, { ...approval, ownerID: 8 }))
+  assert.throws(() => checkApproval(profile, { ...approval, repositoryID: 13 }))
 })
 
 test('GitHub names and project IDs have different rules', () => {
@@ -292,6 +320,64 @@ test('details preserve older check names and verify the exact passing patch', ()
   writeFileSync(join(root, 'report.json'), JSON.stringify({ ...saved, validation: passed }))
   assert.equal(history(profile)[0]?.validationStatus, undefined)
   assert.equal(details(profile, saved.id).validation, undefined)
+})
+
+test('only current, undismissed reviews can be delivered to their allowed destinations', () => {
+  using folder = mkdtempDisposableSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  const profile = folder.path
+  mkdirSync(join(profile, 'reports'))
+  const { project, owner, repo, preset } = preview
+  const projects = [{ id: project, repository: repo, preset, path: '/example' }]
+  const settings = join(profile, 'Upkeep.json')
+  writeFileSync(settings, JSON.stringify({ format: 'Upkeep-1', projects }))
+
+  const passed: Validation = {
+    baseSHA: 'a'.repeat(40),
+    status: 'passed',
+    manager: 'npm',
+    install: 'passed',
+    checks: [{ name: 'test', status: 'passed' }],
+  }
+  const save = (runMode: Preview['runMode']) =>
+    saveReport(
+      { ...preview, profile, runMode },
+      'preview',
+      'Changes proposed',
+      'Report',
+      '+new',
+      passed
+    )
+  const { id } = save('pullRequest')
+  const reportOnly = save('reportOnly')
+  const review = {
+    action: 'prepareReview' as const,
+    destination: 'pullRequest' as const,
+    profile,
+    project,
+    owner,
+    repo,
+    id,
+    baseSHA: passed.baseSHA,
+    patchSHA256: details(profile, id).patchSHA256!,
+  }
+
+  assert.equal(currentReview(review).diff, '+new')
+  assert.throws(() => currentReview({ ...review, destination: 'local' }))
+  assert.throws(() => currentReview({ ...review, id: reportOnly.id }))
+  assert.throws(() => currentReview({ ...review, patchSHA256: '0'.repeat(64) }))
+  assert(!request.safeParse({ ...review, action: 'confirmReview' }).success)
+
+  writeFileSync(
+    settings,
+    JSON.stringify({ format: 'Upkeep-1', projects, dismissedReviewIDs: [id] })
+  )
+  assert.throws(() => currentReview(review))
+  writeFileSync(settings, JSON.stringify({ format: 'Upkeep-1', projects }))
+
+  const delivery = join(currentReview(review).folder, 'delivery.json')
+  writeFileSync(delivery, '{')
+  assert.equal(details(profile, id).report.delivery?.state, 'pending')
+  assert.throws(() => currentReview(review))
 })
 
 test('reports stay in the selected profile and old proposals have no approval controls', (t) => {

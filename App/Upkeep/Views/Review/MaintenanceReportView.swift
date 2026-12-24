@@ -8,6 +8,8 @@ struct MaintenanceReportView: View {
     @State private var details: ReportDetails?
     @State private var actionStatus: String?
     @State private var error: String?
+    @State private var destination: ReviewDestination?
+    @State private var delivery: Delivery?
 
     var body: some View {
         PanelHeader(path: $path) {
@@ -63,22 +65,64 @@ struct MaintenanceReportView: View {
                 Text(report.timestamp.formatted(date: .abbreviated, time: .shortened)).foregroundStyle(.secondary)
             }
             Text(verbatim: "\(report.owner)/\(report.repo) · main").font(Typography.repository)
-            if report.isManualRun, report.runMode == nil {
+            if report.isReviewRun, report.runMode == nil {
                 Text(report.effectiveRunMode.title).font(Typography.detail).foregroundStyle(.secondary)
             }
             Text(verbatim: report.displaySummary).lineLimit(4).help(report.displaySummary)
             if report.hasProposedChanges, details != nil { ValidationLabel(report: report) }
+
+            if let result = report.delivery {
+                if let message = result.message {
+                    Text(verbatim: message).font(Typography.detail).foregroundStyle(.red)
+                } else if let number = result.number,
+                    let url = URL(string: "https://github.com/\(report.owner)/\(report.repo)/pull/\(number)")
+                {
+                    Link("View on GitHub", destination: url)
+                }
+            }
         }
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
 
+        .sheet(item: $destination, onDismiss: finishReview) { destination in
+            if let details {
+                ReviewConfirmation(model: model, details: details, destination: destination) { delivery = $0 }
+            }
+        }
+
         if model.currentProposals.contains(report) {
             let dismissed = model.isDismissed(report)
-            Button(dismissed ? "Restore Review" : "Dismiss Review") {
-                model.setReviewDismissed(!dismissed, for: report)
+            let eligible =
+                !dismissed && report.delivery == nil && report.validationStatus == .passed
+                && details?.patchSHA256 != nil
+
+            HStack {
+                if eligible {
+                    if report.effectiveRunMode == .pullRequest {
+                        Button("Open Pull Request…") { startReview(.pullRequest) }
+                            .buttonStyle(.glassProminent)
+                            .disabled(!model.runningProjects.isEmpty)
+                    } else {
+                        Menu("Apply Changes…") {
+                            Button("Apply Locally…") { startReview(.local) }
+                                .disabled(!model.projects.contains { $0.id == report.project && $0.path != nil })
+                            Button("Open Pull Request…") { startReview(.pullRequest) }
+                        }
+                        .fixedSize()
+                        .disabled(!model.runningProjects.isEmpty)
+                    }
+                }
+
+                Button(dismissed ? "Restore Review" : "Dismiss Review") {
+                    model.setReviewDismissed(!dismissed, for: report)
+                }
+                .help(dismissed ? "Return this report to Changes to review" : "Keep this report in History")
             }
-            .help(dismissed ? "Return this report to Changes to review" : "Keep this report in History")
             .disabled(!model.canStart)
+
+            if eligible && !model.runningProjects.isEmpty {
+                Text("Wait for active runs to finish.").font(Typography.detail).foregroundStyle(.secondary)
+            }
         }
 
         if let details {
@@ -95,6 +139,26 @@ struct MaintenanceReportView: View {
                 .panelStatus()
                 .task { await load() }
         }
+    }
+
+    private func startReview(_ selection: ReviewDestination) {
+        guard model.canStart, model.runningProjects.isEmpty, model.changesToReview.contains(report) else { return }
+
+        model.reviewing = true
+        destination = selection
+    }
+
+    private func finishReview() {
+        model.reviewing = false
+
+        if let delivery, path.last == .maintenance(report) {
+            var updated = report
+            updated.delivery = delivery
+            model.record(updated)
+            path[path.count - 1] = .maintenance(updated)
+        }
+
+        Task { await model.refresh() }
     }
 
     private func copy(_ text: String, name: String) {

@@ -10,7 +10,21 @@
 8. Upkeep runs `npm ci`, Yarn 4 `install --immutable` or pnpm `install --frozen-lockfile`, then each detected script. A nonzero script exit fails validation, but Upkeep continues with the remaining checks. A failed install, tracked edit, timeout or container error stops the run. Before each command, Upkeep also rejects `.npmrc` files or links in the project root or container user’s home folder.
 9. Upkeep keeps the [report and diff](projects.md#review-a-run) even if validation fails. `report.json` records the base commit, install and check results. For a pass, it also records the SHA-256 digest of the patch. `report.md` shows the results separately from Pi’s summary.
 
-Both modes use the same workspace and validation steps. Upkeep records the mode in `report.json` and `report.md`, including error reports. Projects and reports without a `runMode` use **Manual review**. Upkeep doesn’t rewrite them when it reads them.
+All modes use the same workspace and validation steps. Upkeep records the mode in `report.json` and `report.md`, including error reports. Projects and reports without a `runMode` use **Manual review**. Upkeep doesn’t rewrite them when it reads them.
+
+## Applying and publishing changes
+
+The engine accepts only the current, undismissed proposal with a passing validation and a matching patch digest. Pi takes no part in applying or publishing changes.
+
+- **Open Pull Request** requires prior approval for the GitHub login, repository name and both numeric IDs. Upkeep saves these in `approved-pull-requests.json` beside the profile folder, not inside it. The engine checks approval before the run and again before publishing. It uses the patch and validation from that run only.
+- For a manual action, Upkeep checks the account, repository and `main` again, replays the patch and reruns validation. It records the destination, file list and checks in `prepared.json`. Confirmation must match that plan within 15 minutes.
+
+Before writing, Upkeep checks the target again and creates `delivery.json` exclusively in the report folder. If the process stops before saving the outcome, the pending record blocks another attempt. See [Apply changes](projects.md#apply-changes) for recovery.
+
+- Locally, Upkeep checks the Git root, origin, branch, commit, working tree and original files. It runs `git apply --check --index` before applying without staging. Linked worktrees, sparse checkouts and custom local filters aren’t supported.
+- For a pull request, Upkeep compares the original files with the GitHub tree and reproduces the patch in a clean container without running project scripts. GitHub CLI sends the reviewed files to the Git data API, creates a commit and new branch, then opens the pull request. Only the engine uses GitHub CLI. Neither Pi nor the containers receive GitHub credentials.
+
+Upkeep limits each action to 100 files. It rejects links, mode changes, ambiguous paths, `.github` and common secret files. Pull requests require text files with at most 8 MiB of new content in total.
 
 ## Isolation and limits
 
@@ -37,12 +51,15 @@ The app starts a separate engine process for each JSON request over standard inp
 | Action | Purpose |
 | --- | --- |
 | `githubOwner` | Get the active GitHub login. |
+| `pullRequestTarget` | Check the account and repository and return their names and numeric IDs for approval. |
 | `repositories` | Return the owner and eligible names. Check the account ID and login before and after browsing. Reject more than 2,000 results before filtering. |
 | `piModels` | Return supported chat models, thinking levels and available defaults. Non-reasoning models offer `off`. Only models that explicitly support `xhigh` or `max` offer those levels. |
 | `checkSetup` | Check local tools, the image and the model catalogue. Only `GET /user` goes online. See [Check setup](setup.md#check-setup). |
-| `preview` | Check the repository and `preset` against the saved project. Confirm the GitHub account. Run the confirmed prompt with `react`, `expo`, `node` or `monorepo`. Require `runMode` (`reportOnly` or `manualReview`) without changing the saved default. |
-| `status` | List the latest 50 readable summaries, optionally filtered by project ID before the limit. Combined history also includes each linked project’s latest report-only result. Both include current manual proposals and any newer manual failure for each proposal. Include dismissed proposals so you can restore them. Report-only and archived runs never replace proposals. A valid `preview` report takes priority over an archive with the same ID. |
+| `preview` | Check the repository and `preset` against the saved project. Confirm the GitHub account. Run the confirmed prompt with `react`, `expo`, `node` or `monorepo`. Require `runMode` (`reportOnly`, `manualReview` or `pullRequest`) without changing the saved default. Only `pullRequest` requires and accepts `approval`. |
+| `status` | List the latest 50 readable summaries, optionally filtered by project ID before the limit. Combined history also includes each linked project’s latest report-only result. Both include current proposals and any newer failed review run for each proposal. Include dismissed proposals so you can restore them. Report-only and archived runs never replace proposals. A valid `preview` report takes priority over an archive with the same ID. |
 | `details` | Load the report and any diff on demand. Reject a missing diff or a diff that doesn’t match the digest of the passing patch. |
+| `prepareReview` | Check the saved patch and destination, then return the plan and its digest. |
+| `confirmReview` | Verify the plan digest and destination, apply locally or open a pull request, and record the outcome. |
 
 ## Engine development
 

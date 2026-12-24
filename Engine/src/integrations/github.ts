@@ -18,11 +18,16 @@ const repository = z.object({
   disabled: z.boolean(),
 })
 
-const get = (endpoint: string, timeout = 120_000) => {
+const api = (endpoint: string, timeout = 120_000, body?: object) => {
   const gh = findTool('gh').path
+  const args = ['api', '--hostname', 'github.com', '--method', body ? 'POST' : 'GET', endpoint]
+
+  if (body) {
+    args.push('--input', '-')
+  }
 
   try {
-    return execFileSync(gh, ['api', '--hostname', 'github.com', '--method', 'GET', endpoint], {
+    return execFileSync(gh, args, {
       cwd: '/',
       env: {
         HOME: home,
@@ -30,26 +35,36 @@ const get = (endpoint: string, timeout = 120_000) => {
         GH_PROMPT_DISABLED: '1',
         GH_NO_UPDATE_NOTIFIER: '1',
       },
-      stdio: ['ignore', 'pipe', 'pipe'],
+      input: body ? JSON.stringify(body) : undefined,
+      stdio: [body ? 'pipe' : 'ignore', 'pipe', 'pipe'],
       timeout,
       killSignal: 'SIGKILL',
       maxBuffer: endpoint === 'user' ? 1024 * 1024 : 100 * 1024 * 1024,
     })
   } catch {
+    if (body) {
+      throw new PreviewError(
+        'GitHub did not confirm the write. Check your network and repository permissions.'
+      )
+    }
+
     throw new PreviewError(
       'Couldn’t read GitHub. Check your GitHub CLI sign-in, repository and connection.'
     )
   }
 }
 
+export const githubJSON = (endpoint: string, body?: object): unknown =>
+  JSON.parse(api(endpoint, undefined, body).toString('utf8'))
+
 const json = (endpoint: string, timeout?: number): unknown =>
-  JSON.parse(get(endpoint, timeout).toString('utf8'))
+  JSON.parse(api(endpoint, timeout).toString('utf8'))
 
 const currentUser = (read = json) => account.parse(read('user'))
 
 export const githubOwner = (timeout?: number) => currentUser((path) => json(path, timeout)).login
 
-const checkOwner = (expected: { login: string; id?: number }, read = json) => {
+export const checkOwner = (expected: { login: string; id?: number }, read = json) => {
   const user = currentUser(read)
 
   if (user.login !== expected.login || (expected.id !== undefined && user.id !== expected.id)) {
@@ -112,11 +127,11 @@ export const repositories = (read = json) => {
   }
 }
 
-export const snapshot = (owner: string, repo: string) => {
+export const mainBranch = (owner: string, repo: string) => {
   const user = checkOwner({ login: owner })
 
   const path = `repos/${owner}/${repo}`
-  const info = repository.parse(json(path))
+  const info = repository.extend({ id: z.int().positive() }).parse(json(path))
 
   if (!eligible(user, info) || info.name !== repo) {
     throw new PreviewError('Choose an active repository you own with main as its default branch.')
@@ -126,9 +141,14 @@ export const snapshot = (owner: string, repo: string) => {
     .object({ sha: z.string().regex(/^[a-f0-9]{40}$/) })
     .parse(json(`${path}/commits/main`))
 
-  const archive = get(`${path}/tarball/${sha}`)
+  return { sha, user, path, repositoryID: info.id }
+}
 
-  checkOwner(user)
+export const snapshot = (owner: string, repo: string) => {
+  const branch = mainBranch(owner, repo)
+  const archive = api(`${branch.path}/tarball/${branch.sha}`)
 
-  return { sha, archive }
+  checkOwner(branch.user)
+
+  return { ...branch, archive }
 }

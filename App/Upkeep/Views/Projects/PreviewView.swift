@@ -10,6 +10,9 @@ struct PreviewView: View {
     @State private var owner: String?
     @State private var pi: PiSelection?
     @State private var error: String?
+    @State private var repository: PullRequestTarget?
+    @State private var askingForApproval = false
+    @State private var approvalError: String?
 
     var body: some View {
         VStack(alignment: .leading, spacing: Dimens.Spacing.row) {
@@ -38,6 +41,29 @@ struct PreviewView: View {
 
             RunModePicker(selection: $runMode)
                 .help("Change the mode for this run only.")
+
+            if runMode == .pullRequest, let owner {
+                if let approvalError {
+                    Text(verbatim: approvalError).foregroundStyle(.red)
+                    Button("Try Again") { self.approvalError = nil }
+                } else if repository == nil {
+                    ActivityIndicator("Checking repository")
+                        .task {
+                            do {
+                                let result = try await model.service.pullRequestTarget(
+                                    owner: owner,
+                                    repo: target.repo
+                                )
+                                if !Task.isCancelled { repository = result }
+                            } catch {
+                                if !Task.isCancelled { approvalError = error.localizedDescription }
+                            }
+                        }
+                } else {
+                    Text("Upkeep will open a pull request automatically if validation passes. It won’t merge it.")
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             SectionLabel("Prompt for this run only")
             PromptField(
@@ -72,18 +98,57 @@ struct PreviewView: View {
             Button("Choose Model…") { path = [.settings, .piModels] }
         } else {
             Button("Start Run") {
-                guard let owner, let pi,
-                    model.startRun(project, owner: owner, prompt: prompt, pi: pi, runMode: runMode) != nil
-                else { return }
-
-                model.hasPromptEdits = false
-                path = []
+                do {
+                    if runMode == .pullRequest, let repository, try !model.allowsPullRequests(for: repository) {
+                        askingForApproval = true
+                    } else {
+                        start()
+                    }
+                } catch {
+                    approvalError = error.localizedDescription
+                }
             }
             .buttonStyle(.glassProminent)
             .disabled(
                 owner == nil || pi == nil || !model.canRun(project) || !MaintenancePrompts.validPreview(prompt)
+                    || (runMode == .pullRequest && (repository == nil || approvalError != nil))
             )
+            .alert("Allow automatic pull requests?", isPresented: $askingForApproval, presenting: repository) {
+                repo in
+                Button("Cancel", role: .cancel) {}
+                Button("Allow and Start Run") {
+                    do {
+                        guard runMode == .pullRequest, model.canRun(project), repository == repo else { return }
+
+                        try model.approvePullRequests(for: repo)
+                        start()
+                    } catch {
+                        approvalError = error.localizedDescription
+                    }
+                }
+            } message: { repo in
+                Text(
+                    "For \(repo.owner)/\(repo.repo) on this Mac, Open Pull Request runs can publish validated changes, including source repairs, without asking again. This can trigger GitHub workflows. Upkeep won’t merge the pull request."
+                )
+            }
         }
+    }
+
+    private func start() {
+        guard let owner, let pi else { return }
+
+        let run = model.startRun(
+            project,
+            owner: owner,
+            prompt: prompt,
+            pi: pi,
+            runMode: runMode,
+            approval: runMode == .pullRequest ? repository : nil
+        )
+        guard run != nil else { return }
+
+        model.hasPromptEdits = false
+        path = []
     }
 
     private func load() async {

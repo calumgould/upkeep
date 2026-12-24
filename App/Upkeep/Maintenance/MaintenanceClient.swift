@@ -29,6 +29,7 @@ struct MaintenanceClient: Sendable {
     private struct Request: Encodable {
         enum Action: String, Encodable {
             case githubOwner, repositories, piModels, checkSetup, preview, status, details
+            case pullRequestTarget, prepareReview, confirmReview
         }
 
         let action: Action
@@ -37,12 +38,17 @@ struct MaintenanceClient: Sendable {
         var repo: String?
         var preset: Preset?
         var runMode: RunMode?
+        var approval: PullRequestTarget?
         var owner: String?
         var prompt: String?
         var provider: String?
         var model: String?
         var thinking: ThinkingLevel?
         var id: String?
+        var baseSHA: String?
+        var patchSHA256: String?
+        var destination: ReviewDestination?
+        var confirmation: String?
     }
 
     private enum Reply<Value: Decodable>: Decodable {
@@ -50,8 +56,9 @@ struct MaintenanceClient: Sendable {
         case failure(String)
 
         private enum Key: String, CodingKey {
-            case error, owner, repositories, report, reports, markdown, diff, validation
-            case models, defaultModel, defaultThinkingLevel
+            case error, owner, repo, ownerID, repositoryID, repositories, report, reports, markdown, diff,
+                validation
+            case models, defaultModel, defaultThinkingLevel, plan, confirmation, delivery
             case node, github, container, image, piVersion, catalog, piError
         }
 
@@ -78,6 +85,17 @@ struct MaintenanceClient: Sendable {
         guard validOwner(account.owner) else { throw ServiceError.response }
 
         return account.owner
+    }
+
+    func pullRequestTarget(owner: String, repo: String) async throws -> PullRequestTarget {
+        let target: PullRequestTarget = try await send(
+            Request(action: .pullRequestTarget, repo: repo, owner: owner)
+        )
+        guard target.owner == owner, target.repo == repo, target.ownerID > 0, target.repositoryID > 0 else {
+            throw ServiceError.response
+        }
+
+        return target
     }
 
     func repositories() async throws -> (owner: String, names: [String]) {
@@ -109,7 +127,8 @@ struct MaintenanceClient: Sendable {
         owner: String,
         prompt: String,
         pi: PiSelection,
-        runMode: RunMode
+        runMode: RunMode,
+        approval: PullRequestTarget? = nil
     ) async throws -> ReportSummary {
         struct Preview: Decodable { let report: ReportSummary }
 
@@ -118,6 +137,14 @@ struct MaintenanceClient: Sendable {
             try Profile.open(profile.folder).preferences == profile.preferences
         else { throw ServiceError.changed }
 
+        if runMode == .pullRequest {
+            guard let approval, approval.owner == owner, approval.repo == target.repo else {
+                throw ServiceError.changed
+            }
+        } else if approval != nil {
+            throw ServiceError.changed
+        }
+
         let request = Request(
             action: .preview,
             profile: profile.folder.path,
@@ -125,6 +152,7 @@ struct MaintenanceClient: Sendable {
             repo: target.repo,
             preset: target.preset,
             runMode: runMode,
+            approval: approval,
             owner: owner,
             prompt: prompt,
             provider: pi.model.provider,
@@ -166,6 +194,78 @@ struct MaintenanceClient: Sendable {
         else { throw ServiceError.response }
 
         return details
+    }
+
+    private func reviewRequest(
+        _ details: ReportDetails,
+        in profile: Profile,
+        destination: ReviewDestination,
+        confirmation: String? = nil
+    ) throws -> (Request, Project) {
+        let report = details.report
+        guard report.isReviewRun, report.hasProposedChanges, report.delivery == nil,
+            report.validationStatus == .passed, let validation = details.validation, validation.status == .passed,
+            validation.valid, let digest = details.patchSHA256, ReportSummary.validID(digest),
+            let project = profile.preferences.projects.first(where: { $0.id == report.project }),
+            project.repository == report.repo, profile.preferences.dismissedReviewIDs?.contains(report.id) != true,
+            try Profile.open(profile.folder).preferences == profile.preferences
+        else { throw ServiceError.changed }
+
+        if destination == .local {
+            guard report.effectiveRunMode == .manualReview, let path = project.path,
+                Project.directory(at: path) != nil
+            else { throw ServiceError.message("Check the linked project folder.") }
+        }
+
+        let request = Request(
+            action: confirmation == nil ? .prepareReview : .confirmReview,
+            profile: profile.folder.path,
+            project: report.project,
+            repo: report.repo,
+            owner: report.owner,
+            id: report.id,
+            baseSHA: validation.baseSHA,
+            patchSHA256: digest,
+            destination: destination,
+            confirmation: confirmation
+        )
+        return (request, project)
+    }
+
+    func prepareReview(_ details: ReportDetails, in profile: Profile, destination: ReviewDestination) async throws
+        -> PreparedReview
+    {
+        let (request, project) = try reviewRequest(details, in: profile, destination: destination)
+        let result: PreparedReview = try await send(request)
+
+        guard result.matches(details, destination: destination, project: project) else {
+            throw ServiceError.response
+        }
+
+        return result
+    }
+
+    func confirmReview(_ prepared: PreparedReview, details: ReportDetails, in profile: Profile) async throws
+        -> Delivery
+    {
+        struct Result: Decodable { let delivery: Delivery }
+        let destination = prepared.plan.destination
+        let (request, project) = try reviewRequest(
+            details,
+            in: profile,
+            destination: destination,
+            confirmation: prepared.confirmation
+        )
+        guard prepared.matches(details, destination: destination, project: project) else {
+            throw ServiceError.changed
+        }
+
+        let result: Result = try await send(request)
+        guard result.delivery.valid,
+            !result.delivery.completed || (destination == .local) == (result.delivery.state == .applied)
+        else { throw ServiceError.response }
+
+        return result.delivery
     }
 
     @concurrent private func send<Response: Decodable & Sendable>(_ request: Request) async throws -> Response {

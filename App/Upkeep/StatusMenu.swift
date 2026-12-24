@@ -146,7 +146,7 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func navigate(_ next: [Page]) {
-        guard next != path, canLeavePrompt() else { return }
+        guard !model.reviewing, next != path, canLeavePrompt() else { return }
 
         path = next
         model.hasPromptEdits = false
@@ -204,6 +204,8 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
     }
 
     func closePanel() {
+        guard !model.reviewing else { return }
+
         if let mouseMonitor {
             NSEvent.removeMonitor(mouseMonitor)
             self.mouseMonitor = nil

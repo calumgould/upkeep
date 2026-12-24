@@ -1,6 +1,6 @@
 # Upkeep
 
-A Mac menu bar app for previewing dependency updates. Pi works on a disposable copy of `main`. Upkeep runs [automatic checks](docs/projects.md#automatic-checks) on proposed changes and saves a report and diff. Upkeep doesn’t change your checkout or publish anything.
+A Mac menu bar app for reviewing dependency updates. Pi works on a disposable copy of `main`. Upkeep checks the patch independently and saves a report and diff. You can [apply changes locally](docs/projects.md#apply-changes) or have Upkeep open pull requests automatically after validation.
 
 ## Setup
 
@@ -19,7 +19,7 @@ Open Upkeep and choose **Settings → Check Setup**. To build the app yourself, 
 
 **Only run checks on repositories you trust.** Project code has network access. Pi can send code, prompts and command output to the model.
 
-Choose **Add Project…** (+). Link a local folder if you have one, select a GitHub repository and check the name and type. New projects use **Report only**. Choose **Manual review** if you want proposed changes on the dashboard.
+Choose **Add Project…** (+). Link a local folder if you have one, select a GitHub repository and check the name and type. New projects use **Report only**. Choose **Manual review** to decide what to apply or **Open Pull Request** to automate PR creation.
 
 Open the project and choose **New Run…**. Check the [run mode](docs/projects.md#run-modes) and prompt, then select **Start Run**.
 

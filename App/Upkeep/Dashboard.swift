@@ -15,13 +15,14 @@ final class Dashboard {
     var hasPromptEdits = false
     var editorError: String?
     var choosingEditor = false
+    var reviewing = false
 
     @ObservationIgnored private var store: ProfileStore
     private(set) var profile: Profile?
     var profileFolder: URL { store.folder }
     var preferences: Preferences? { profile?.preferences }
     var projects: [Project] { preferences?.projects ?? [] }
-    var isBusy: Bool { draft != nil || choosingEditor }
+    var isBusy: Bool { draft != nil || choosingEditor || reviewing }
     var canStart: Bool { profile != nil && !isBusy }
     var runLimitReached: Bool { runningProjects.count >= 2 }
     var needsEditorApproval: Bool { preferences?.editor != nil && preferences?.editor != store.approvedEditor }
@@ -108,7 +109,7 @@ final class Dashboard {
 
     private var latestPreview: ReportSummary? { reports.first { $0.outcome != .archived } }
 
-    var latestManualRun: ReportSummary? { reports.first(where: \.isManualRun) }
+    var latestReviewRun: ReportSummary? { reports.first(where: \.isReviewRun) }
 
     private func latestPerProject(where include: (ReportSummary) -> Bool) -> [ReportSummary] {
         var linked = Dictionary(
@@ -146,7 +147,8 @@ final class Dashboard {
     }
 
     var currentProposals: [ReportSummary] {
-        latestPerProject { $0.isManualRun && $0.outcome == .preview }.filter(\.hasProposedChanges)
+        latestPerProject { $0.isReviewRun && $0.outcome == .preview }
+            .filter { $0.hasProposedChanges && $0.delivery?.completed != true }
     }
 
     var changesToReview: [ReportSummary] {
@@ -206,7 +208,7 @@ final class Dashboard {
     }
 
     func latest(for project: Project) -> ReportSummary? {
-        reports.first { $0.isManualRun && $0.project == project.id && $0.repo == project.repository }
+        reports.first { $0.isReviewRun && $0.project == project.id && $0.repo == project.repository }
     }
 
     func refresh() async {
@@ -241,10 +243,29 @@ final class Dashboard {
         canStart && !runLimitReached && !runningProjects.contains(project.id) && target(for: project) != nil
     }
 
-    func startRun(_ project: Project, owner: String, prompt: String, pi: PiSelection, runMode: RunMode)
-        -> Task<ReportSummary?, Never>?
-    {
+    func allowsPullRequests(for target: PullRequestTarget) throws -> Bool {
+        try store.allowsPullRequests(for: target)
+    }
+
+    func approvePullRequests(for target: PullRequestTarget) throws {
+        try store.approvePullRequests(for: target)
+    }
+
+    func startRun(
+        _ project: Project,
+        owner: String,
+        prompt: String,
+        pi: PiSelection,
+        runMode: RunMode,
+        approval: PullRequestTarget? = nil
+    ) -> Task<ReportSummary?, Never>? {
         guard canRun(project), let profile else { return nil }
+
+        if runMode == .pullRequest {
+            guard let approval, approval.owner == owner, approval.repo == project.repository,
+                (try? allowsPullRequests(for: approval)) == true
+            else { return nil }
+        }
 
         runningProjects.insert(project.id)
         runErrors[project.id] = nil
@@ -259,12 +280,11 @@ final class Dashboard {
                     owner: owner,
                     prompt: prompt,
                     pi: pi,
-                    runMode: runMode
+                    runMode: runMode,
+                    approval: approval
                 )
 
-                // Keep both confirmed results even if history fails or the runs finish out of order.
-                reports.removeAll { $0.id == report.id }
-                reports.insert(report, at: reports.firstIndex { $0.date <= report.date } ?? reports.endIndex)
+                record(report)
                 await refresh()
 
                 return report
@@ -273,6 +293,12 @@ final class Dashboard {
                 return nil
             }
         }
+    }
+
+    // Keep confirmed outcomes even if history fails or runs finish out of order.
+    func record(_ report: ReportSummary) {
+        reports.removeAll { $0.id == report.id }
+        reports.insert(report, at: reports.firstIndex { $0.date <= report.date } ?? reports.endIndex)
     }
 
     func target(for project: Project) -> ProjectTarget? {

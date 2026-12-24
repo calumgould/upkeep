@@ -1,12 +1,13 @@
 import Foundation
 
 enum RunMode: String, Codable, CaseIterable {
-    case reportOnly, manualReview
+    case reportOnly, manualReview, pullRequest
 
     var title: String {
         switch self {
         case .reportOnly: "Report only"
         case .manualReview: "Manual review"
+        case .pullRequest: "Open Pull Request"
         }
     }
 }
