@@ -14,7 +14,7 @@ enum Page: Hashable {
         switch self {
         case .history: "History"
         case .project(let project): project.name
-        case .preview: "Preview Updates"
+        case .preview: "New Preview"
         case .maintenance: "Maintenance Report"
         case .settings: "Settings"
         case .checkSetup: "Check Setup"

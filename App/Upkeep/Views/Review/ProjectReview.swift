@@ -22,39 +22,34 @@ struct ProjectReview: View {
             }
         }
 
-        if let preset = project.preset, preset != .local {
-            VStack(alignment: .leading, spacing: Dimens.Spacing.related) {
-                HStack {
-                    Text(preset.title).font(Typography.heading)
-                    Spacer()
-                    Button("Preview Updates…") { path.append(.preview(project)) }
-                        .disabled(!model.canStart || model.target(for: project) == nil)
-                }
-
-                if let repository = project.repository {
-                    Text("\(repository) · main").lineLimit(1).truncationMode(.middle).foregroundStyle(.secondary)
-                } else {
-                    Text("Add a GitHub repository to preview updates.").foregroundStyle(.secondary)
-                }
-            }
-            .font(Typography.detail)
-            .fixedSize(horizontal: false, vertical: true)
-            .padding(Dimens.Spacing.medium)
-            .card()
-        }
-
-        if let report = model.latest(for: project) {
+        if let report = model.latest(for: project), !report.hasProposedChanges {
             MaintenanceRow(report: report) { path.append(.maintenance(report)) }
         }
 
+        if let review = model.changesToReview.first(where: { $0.project == project.id }) {
+            ReviewQueue(model: model, reports: [review], path: $path)
+        }
+
+        if model.target(for: project) != nil {
+            Button("New Preview…") { path.append(.preview(project)) }
+                .buttonStyle(.glassProminent)
+                .disabled(!model.canStart)
+        } else if let preset = project.preset, preset != .local {
+            Text("Add a GitHub repository to preview updates.")
+                .font(Typography.detail).foregroundStyle(.secondary)
+        }
+
         if let folder = project.path {
-            VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
-                Label("Local folder", systemImage: "folder").font(Typography.heading)
-                Text(folder).lineLimit(2).truncationMode(.middle).help(folder)
-            }
-            .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Dimens.Spacing.cardInset)
-            .card()
+            OpenFolderButton(
+                title: (folder as NSString).abbreviatingWithTildeInPath,
+                folder: URL(filePath: folder, directoryHint: .isDirectory),
+                model: model
+            )
+            .buttonStyle(HoverStyle())
+            .font(Typography.detail).foregroundStyle(.secondary)
+            .lineLimit(1).truncationMode(.middle)
+            .accessibilityLabel("Open local folder in Finder: \(folder)")
+            .help("Open in Finder: \(folder)")
         }
 
         if let error = model.editorError { Text(error).font(Typography.detail).foregroundStyle(.red) }

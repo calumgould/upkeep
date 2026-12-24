@@ -4,6 +4,7 @@ struct ProjectChecks: View {
     let model: Dashboard
     @Binding var project: Project
     @Binding var presetChosen: Bool
+    @Binding var folderToDetect: URL?
     @Binding var error: String?
     @State private var loading = false
     @State private var browseError: String?
@@ -15,6 +16,7 @@ struct ProjectChecks: View {
             set: {
                 project.preset = $0
                 presetChosen = true
+                folderToDetect = nil
             }
         )
     }
@@ -53,29 +55,46 @@ struct ProjectChecks: View {
                     .font(Typography.detail).fixedSize(horizontal: false, vertical: true)
             }
 
+            Divider()
+
+            LabeledContent("Name") {
+                TextField("Project name", text: $project.name).textFieldStyle(.roundedBorder)
+            }
+
             HStack {
                 Picker("Project type", selection: preset) {
                     ForEach(Preset.allCases, id: \.self) { Text($0.title).tag($0) }
                 }
                 .pickerStyle(.menu)
 
-                if let path = project.path {
+                if let folder = folderToDetect {
+                    ActivityIndicator("Detecting project type").task(id: folder) {
+                        let scoped = folder.startAccessingSecurityScopedResource()
+                        defer { if scoped { folder.stopAccessingSecurityScopedResource() } }
+                        let suggestion = await Preset.detect(in: folder)
+
+                        guard !Task.isCancelled, folderToDetect == folder else { return }
+
+                        project.preset = suggestion
+                        presetChosen = false
+                        folderToDetect = nil
+                    }
+                } else if let path = project.path {
                     Button("Detect") {
                         guard let folder = Project.directory(at: path) else {
                             error = ProjectError.folder.localizedDescription
                             return
                         }
 
-                        project.preset = Preset.detect(in: folder)
-                        presetChosen = false
+                        folderToDetect = folder
                         error = nil
                     }
-                    .help("Detect the project type from package.json")
+                    .help("Check package.json files in this folder and its subfolders.")
                 }
             }
 
             if !project.hasSource && project.repository != nil {
-                Text("Choose React or Expo, or link a local folder.")
+                Text("Choose React, Expo, Node.js or Monorepo, or link a local folder.")
                     .font(Typography.detail).foregroundStyle(.secondary)
             }
         }

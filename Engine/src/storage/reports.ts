@@ -19,7 +19,7 @@ import { PreviewError } from '#src/utils/errors'
 const profileFile = z.object({
   format: z.literal('Upkeep-1'),
   projects: z.array(
-    z.object({ id: z.string(), repository: z.string().optional(), preset: z.string().optional() })
+    z.object({ id: z.string(), repository: z.string().nullish(), preset: z.string().nullish() })
   ),
 })
 
@@ -43,6 +43,9 @@ const reports = (profile: string) => {
   return folder
 }
 
+const readProfile = (profile: string) =>
+  profileFile.parse(JSON.parse(read(join(profile, 'Upkeep.json'), 8_388_608)))
+
 export const checkProject = ({ profile, project, repo, preset }: Preview) => {
   const folder = reports(profile)
 
@@ -52,9 +55,7 @@ export const checkProject = ({ profile, project, repo, preset }: Preview) => {
     throw new PreviewError('Upkeep needs write access to the reports folder.')
   }
 
-  const settings = profileFile.parse(JSON.parse(read(join(profile, 'Upkeep.json'), 8_388_608)))
-
-  const selected = settings.projects.find((item) => item.id === project)
+  const selected = readProfile(profile).projects.find((item) => item.id === project)
 
   if (selected?.repository !== repo || selected.preset !== preset) {
     throw new PreviewError('The project changed. Open it again before starting a preview.')
@@ -114,7 +115,43 @@ export const history = (profile: string) => {
     }
   }
 
-  return entries.sort((a, b) => b.date - a.date).slice(0, 50)
+  entries.sort((a, b) => b.date - a.date)
+
+  if (entries.length <= 50) {
+    return entries
+  }
+
+  const { projects } = readProfile(profile)
+  const remaining = new Map(projects.map(({ id, repository }) => [id, repository]))
+  const failures = new Map<string, string>()
+  const reviews = new Set<string>()
+
+  for (const entry of entries) {
+    if (entry.outcome === 'archived' || remaining.get(entry.project) !== entry.repo) {
+      continue
+    }
+
+    if (entry.outcome === 'blocked') {
+      if (!failures.has(entry.project)) {
+        failures.set(entry.project, entry.id)
+      }
+
+      continue
+    }
+
+    remaining.delete(entry.project)
+
+    if (entry.summary === 'Changes proposed') {
+      reviews.add(entry.id)
+      const failure = failures.get(entry.project)
+
+      if (failure) {
+        reviews.add(failure)
+      }
+    }
+  }
+
+  return entries.filter((entry, index) => index < 50 || reviews.has(entry.id))
 }
 
 export const details = (profile: string, id: string) => {

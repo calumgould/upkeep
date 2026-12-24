@@ -55,7 +55,7 @@ export const request = z.discriminatedUnion('action', [
     provider: providerID,
     model: modelID,
     thinking,
-    preset: z.enum(['react', 'expo']),
+    preset: z.enum(['react', 'expo', 'node', 'monorepo']),
     prompt: text.refine((value) => Buffer.byteLength(value) <= 8192),
   }),
 ])

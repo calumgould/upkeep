@@ -35,8 +35,10 @@ struct ReportSummary: Codable, Hashable, Identifiable {
 
     var timestamp: Date { Date(timeIntervalSince1970: Double(date) / 1000) }
 
+    static func validID(_ id: String) -> Bool { id.wholeMatch(of: /[a-f0-9]{64}/) != nil }
+
     var valid: Bool {
-        id.wholeMatch(of: /[a-f0-9]{64}/) != nil && Project.validID(project) && validOwner(owner)
+        Self.validID(id) && Project.validID(project) && validOwner(owner)
             && Project.validRepository(repo) && (1...253_402_300_799_999).contains(date) && validText(summary)
     }
 }

@@ -17,14 +17,14 @@ struct Project: Identifiable, Hashable, Codable {
         return !repository.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     }
 
-    mutating func chooseFolder(_ folder: URL, adding: Bool, presetChosen: Bool = false) throws {
+    mutating func chooseFolder(_ folder: URL, adding: Bool, presetChosen: Bool = false) throws -> URL? {
         guard folder.isFileURL, let directory = Self.directory(at: folder.path) else { throw ProjectError.folder }
 
         path = directory.path
 
         if adding && name.isEmpty { name = directory.lastPathComponent }
 
-        if preset == nil || (adding && !presetChosen) { preset = Preset.detect(in: directory) }
+        return preset == nil || (adding && !presetChosen) ? folder : nil
     }
 
     static func validPath(_ path: String) -> Bool {
@@ -64,12 +64,12 @@ enum ProjectError: String, LocalizedError {
     case duplicateFolder = "This folder is already on the dashboard."
     case repository = "Enter a repository name without the owner, a URL or a .git suffix."
     case duplicateRepository = "Another project uses this repository."
-    case source = "Choose a local folder or enter a GitHub repository and select a React or Expo project type."
+    case source = "Choose a folder or enter a GitHub repository and select React, Expo, Node.js or Monorepo."
     case guidance = "Use plain text up to 2,000 UTF-8 bytes per field."
     case invalid = "Upkeep can’t read the profile. Check Upkeep.json."
     case create = "Upkeep couldn’t create the profile folder. Check folder access."
     case save = "Upkeep couldn’t save your settings. Check folder access or restart Upkeep."
-    case logo = "Choose a PNG or JPEG up to 4 MB. Use at most 4096 pixels per side."
+    case logo = "Choose a PNG, JPEG or static SVG up to 4 MB. Use at most 4096 pixels per side."
 
     var errorDescription: String? { rawValue }
 }
@@ -81,6 +81,7 @@ struct Preferences: Codable, Equatable {
     var prompts: MaintenancePrompts?
     var piModel: PiModel?
     var piThinking: ThinkingLevel?
+    var dismissedReviewIDs: Set<String>?
 
     func validate() throws {
         var ids = Set<String>()
@@ -92,7 +93,9 @@ struct Preferences: Codable, Equatable {
             throw ProjectError.guidance
         }
 
-        guard format == "Upkeep-1" else { throw ProjectError.invalid }
+        guard format == "Upkeep-1", dismissedReviewIDs?.allSatisfy(ReportSummary.validID) != false else {
+            throw ProjectError.invalid
+        }
 
         if let piModel {
             guard validText(piModel.provider), piModel.provider.utf8.count <= 100,

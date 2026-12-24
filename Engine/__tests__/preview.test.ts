@@ -23,13 +23,18 @@ const preview: Preview = {
 }
 
 test('only explicit previews of a named repository can start work', () => {
-  assert.deepEqual(request.parse(preview), preview)
+  for (const preset of ['react', 'expo', 'node', 'monorepo']) {
+    const target = { ...preview, preset }
+    assert.deepEqual(request.parse(target), target)
+  }
 
   for (const fields of [
     { action: 'enable' },
     { action: 'approve' },
     { action: 'trial' },
     { policy: 'automatic' },
+    { preset: 'local' },
+    { preset: 'unknown' },
     { provider: '--model' },
     { model: undefined },
     { model: '--help' },
@@ -204,6 +209,7 @@ test('reports stay in the selected profile and old proposals have no approval co
 
   checkProject(target)
   assert.throws(() => checkProject({ ...target, repo: 'changed' }))
+  assert.throws(() => checkProject({ ...target, preset: 'monorepo' }))
 
   const saved = saveReport(target, 'preview', 'Update', 'Changed.', '+new')
 
@@ -227,6 +233,43 @@ test('reports stay in the selected profile and old proposals have no approval co
   })
 
   assert.throws(() => details(profile, id))
+})
+
+test('history keeps current linked proposals and newer failures beyond the latest 50', (t) => {
+  const profile = mkdtempSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  t.after(() => rmSync(profile, { recursive: true, force: true }))
+
+  const root = join(profile, 'reports')
+  mkdirSync(root)
+  const projects = [
+    { id: 'store', repository: 'shop' },
+    { id: 'site', repository: 'web' },
+    { id: 'local', repository: null, preset: null },
+  ]
+  writeFileSync(join(profile, 'Upkeep.json'), JSON.stringify({ format: 'Upkeep-1', projects }))
+
+  const add = (date: number, project: string, repo: string, summary = 'Changes proposed') => {
+    const id = date.toString(16).padStart(64, '0')
+    const folder = join(root, `preview-${id}`)
+    const outcome = summary === 'Preview failed' ? 'blocked' : 'preview'
+    const entry = { id, date, project, repo, owner: 'example', outcome, summary }
+    mkdirSync(folder)
+    writeFileSync(join(folder, 'report.json'), JSON.stringify(entry))
+
+    return entry
+  }
+
+  add(1, 'store', 'shop')
+  const proposal = add(2, 'store', 'shop')
+  add(3, 'store', 'shop', 'Preview failed')
+  const failure = add(4, 'store', 'shop', 'Preview failed')
+  add(5, 'store', 'other')
+  add(6, 'site', 'web')
+  add(7, 'site', 'web', 'No changes made')
+  add(8, 'removed', 'shop')
+  const recent = Array.from({ length: 50 }, (_, index) => add(100 - index, 'other', 'app'))
+
+  assert.deepEqual(history(profile), [...recent, failure, proposal])
 })
 
 test('only details require an expected diff, including previews saved without a flag', (t) => {

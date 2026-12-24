@@ -67,6 +67,15 @@ struct MaintenanceReportView: View {
         .fixedSize(horizontal: false, vertical: true)
         .textSelection(.enabled)
 
+        if model.currentProposals.contains(report) {
+            let dismissed = model.isDismissed(report)
+            Button(dismissed ? "Restore Review" : "Dismiss Review") {
+                model.setReviewDismissed(!dismissed, for: report)
+            }
+            .help(dismissed ? "Return this report to Changes to review" : "Keep this report in History")
+            .disabled(!model.canStart)
+        }
+
         if let details {
             ReportTextView(text: details.markdown)
 

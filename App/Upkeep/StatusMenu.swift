@@ -1,7 +1,84 @@
 import SwiftUI
 
+final class StatusPanel: NSPanel {
+    private weak var anchor: NSView?
+    private var anchorObserver: NotificationCenter.ObservationToken?
+    private var contentHeight = Dimens.Layout.statusHeight
+
+    override var canBecomeKey: Bool { true }
+
+    init(content: Panel) {
+        super.init(
+            contentRect: NSRect(x: 0, y: 0, width: Dimens.Layout.panelWidth, height: contentHeight),
+            styleMask: [.borderless, .nonactivatingPanel],
+            backing: .buffered,
+            defer: false
+        )
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
+        hidesOnDeactivate = false
+        level = .floating
+        collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
+
+        // Measure the content independently of the window, even when the screen limits its height.
+        let host = NSHostingView(
+            rootView: ScrollView {
+                content.onGeometryChange(for: CGFloat.self) {
+                    ceil($0.size.height)
+                } action: { [weak self] height in
+                    self?.contentHeight = height
+                    self?.reposition()
+                }
+            }
+            .scrollBounceBehavior(.basedOnSize)
+            .clipShape(RoundedRectangle(cornerRadius: Dimens.Radius.card))
+        )
+        host.sizingOptions = []
+        contentView = host
+        anchorObserver = NotificationCenter.default.addObserver(for: NSWindow.DidMoveMessage.self) {
+            [weak self] message in
+            guard let self, isVisible, message.window === anchor?.window else { return }
+
+            reposition()
+        }
+    }
+
+    private var anchorFrame: NSRect? {
+        guard let anchor, let window = anchor.window else { return nil }
+
+        return window.convertToScreen(anchor.convert(anchor.bounds, to: nil))
+    }
+
+    var pressingStatusButton: Bool {
+        NSEvent.pressedMouseButtons & 0b11 != 0 && anchorFrame?.contains(NSEvent.mouseLocation) == true
+    }
+
+    func show(below button: NSView) {
+        anchor = button
+        reposition()
+        NSApp.activate()
+        makeKeyAndOrderFront(nil)
+    }
+
+    func reposition() {
+        guard let button = anchorFrame, let screen = anchor?.window?.screen else { return }
+
+        let bounds = screen.visibleFrame.insetBy(dx: Dimens.Spacing.compact, dy: Dimens.Spacing.compact)
+        let top = min(bounds.maxY, button.minY - Dimens.Spacing.compact)
+        let width = Dimens.Layout.panelWidth
+        let height = min(contentHeight, top - bounds.minY)
+        let x = max(bounds.minX, min(round(button.midX - width / 2), bounds.maxX - width))
+        let next = NSRect(x: x, y: top - height, width: width, height: height)
+
+        guard height > 0, next != frame else { return }
+
+        setFrame(next, display: true)
+    }
+}
+
 @Observable @MainActor
-final class StatusMenu: NSObject, NSApplicationDelegate {
+final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
     enum Command: Character, CaseIterable {
         case history = "y"
         case refresh = "r"
@@ -22,8 +99,8 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
     private(set) var path: [Page] = []
     private var confirmingDiscard = false
 
-    private let popover = NSPopover()
-    @ObservationIgnored private var windowObserver: NotificationCenter.ObservationToken?
+    @ObservationIgnored private var panel: StatusPanel?
+    @ObservationIgnored private var mouseMonitor: Any?
     @ObservationIgnored private lazy var item = NSStatusBar.system.statusItem(
         withLength: NSStatusItem.variableLength
     )
@@ -35,22 +112,31 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
         button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
 
         let navigation = Binding(get: { self.path }, set: navigate)
-        let panel = Panel(model: model, path: navigation, close: closePanel)
-        let host = NSHostingController(rootView: panel)
-        host.sizingOptions = [.preferredContentSize]
-        popover.contentViewController = host
-        popover.animates = false
+        panel = StatusPanel(content: Panel(model: model, path: navigation, close: closePanel))
+        panel?.delegate = self
+    }
 
-        // A transient popover can consume the click that should open the status menu.
-        popover.behavior = .applicationDefined
-        windowObserver = NotificationCenter.default.addObserver(for: NSWindow.DidResignKeyMessage.self) {
-            [weak self] message in
-            guard let self, message.window === popover.contentViewController?.view.window,
-                message.window.attachedSheet == nil, !confirmingDiscard
-            else { return }
+    func applicationDidChangeScreenParameters(_ notification: Notification) {
+        panel?.reposition()
+    }
 
-            closePanel()
-        }
+    func applicationDidResignActive(_ notification: Notification) {
+        dismissIfOutside()
+    }
+
+    func windowDidResignKey(_ notification: Notification) {
+        guard !model.choosingEditor else { return }
+
+        dismissIfOutside()
+    }
+
+    private func dismissIfOutside() {
+        // The status button handles its own mouse-up. Closing on mouse-down would reopen the panel.
+        guard let panel, panel.isVisible, !panel.pressingStatusButton, panel.attachedSheet == nil,
+            NSApp.modalWindow == nil, !confirmingDiscard
+        else { return }
+
+        closePanel()
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
@@ -95,7 +181,7 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
             closePanel()
             let origin = NSPoint(x: 0, y: button.bounds.maxY)
             contextMenu().popUp(positioning: nil, at: origin, in: button)
-        } else if popover.isShown {
+        } else if panel?.isVisible == true {
             closePanel()
         } else {
             showPanel()
@@ -103,16 +189,27 @@ final class StatusMenu: NSObject, NSApplicationDelegate {
     }
 
     private func showPanel() {
-        guard let button = item.button else { return }
+        guard let button = item.button, let panel else { return }
 
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .maxY)
-        popover.contentViewController?.view.window?.makeKey()
+        panel.show(below: button)
+
+        if mouseMonitor == nil {
+            let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+            mouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: clicks) { [weak self] _ in
+                self?.dismissIfOutside()
+            }
+        }
 
         if model.canStart { Task { await model.refresh() } }
     }
 
     func closePanel() {
-        popover.performClose(nil)
+        if let mouseMonitor {
+            NSEvent.removeMonitor(mouseMonitor)
+            self.mouseMonitor = nil
+        }
+
+        panel?.orderOut(nil)
     }
 
     private func contextMenu() -> NSMenu {

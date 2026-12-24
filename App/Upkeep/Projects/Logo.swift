@@ -5,9 +5,21 @@ enum Logo {
     static func load(_ url: URL) throws -> Data {
         let ext = url.pathExtension.lowercased()
 
-        guard ["png", "jpg", "jpeg"].contains(ext),
-            let data = try? LocalFile.read(url, limit: 4_000_000),
-            let source = source(data, type: ext == "png" ? .png : .jpeg, limit: 4096),
+        guard ["png", "jpg", "jpeg", "svg"].contains(ext), let data = try? LocalFile.read(url, limit: 4_000_000)
+        else { throw ProjectError.logo }
+
+        let image = try ext == "svg" ? svgThumbnail(data) : thumbnail(data, type: ext == "png" ? .png : .jpeg)
+        let bitmap = NSBitmapImageRep(cgImage: image)
+
+        guard let png = bitmap.representation(using: .png, properties: [:]), validPNG(png) else {
+            throw ProjectError.logo
+        }
+
+        return png
+    }
+
+    private static func thumbnail(_ data: Data, type: UTType) throws -> CGImage {
+        guard let source = source(data, type: type, limit: 4096),
             let image = CGImageSourceCreateThumbnailAtIndex(
                 source,
                 0,
@@ -19,12 +31,40 @@ enum Logo {
             ), CGImageSourceGetStatusAtIndex(source, 0) == .statusComplete
         else { throw ProjectError.logo }
 
-        let bitmap = NSBitmapImageRep(cgImage: image)
-        guard let png = bitmap.representation(using: .png, properties: [:]), validPNG(png) else {
-            throw ProjectError.logo
-        }
+        return image
+    }
 
-        return png
+    private static func svgThumbnail(_ data: Data) throws -> CGImage {
+        guard let text = String(data: data, encoding: .utf8), !text.contains("\0"), !text.contains("<!DOCTYPE"),
+            let type = NSImageRep.class(for: data), type === NSImageRep.class(forType: UTType.svg.identifier),
+            let vector = NSImage(data: data)?.representations.first,
+            (1...4096).contains(vector.size.width), (1...4096).contains(vector.size.height)
+        else { throw ProjectError.logo }
+
+        let scale = 128 / max(vector.size.width, vector.size.height)
+        let width = max(1, Int((vector.size.width * scale).rounded()))
+        let height = max(1, Int((vector.size.height * scale).rounded()))
+
+        guard
+            let context = CGContext(
+                data: nil,
+                width: width,
+                height: height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+            )
+        else { throw ProjectError.logo }
+
+        NSGraphicsContext.saveGraphicsState()
+        defer { NSGraphicsContext.restoreGraphicsState() }
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: context, flipped: false)
+
+        guard vector.draw(in: CGRect(x: 0, y: 0, width: width, height: height)), let image = context.makeImage()
+        else { throw ProjectError.logo }
+
+        return image
     }
 
     static func isSilhouette(_ image: NSImage) -> Bool {

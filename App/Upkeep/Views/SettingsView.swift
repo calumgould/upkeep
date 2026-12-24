@@ -60,17 +60,18 @@ struct SettingsView: View {
                 )
             )
             .toggleStyle(.switch)
-            .disabled(status == .requiresApproval || status == .notFound)
+            .disabled(status == .requiresApproval)
             .frame(maxWidth: .infinity, alignment: .leading)
 
             if status == .requiresApproval {
                 Text("Upkeep needs your approval to open at login.")
-                Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
-            } else if status == .notFound {
-                Text("macOS couldn’t find the login item for Upkeep.")
+            } else if let error {
+                Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
             }
 
-            if let error { Text(error).foregroundStyle(.red) }
+            if status == .requiresApproval || error != nil {
+                Button("Open Login Items…") { SMAppService.openSystemSettingsLoginItems() }
+            }
         }
         .padding(Dimens.Spacing.cardInset)
         .card()
@@ -78,8 +79,11 @@ struct SettingsView: View {
             status = SMAppService.mainApp.status
             activationObserver = NotificationCenter.default.addObserver(
                 for: NSApplication.DidBecomeActiveMessage.self
-            ) { [status = $status] _ in
-                status.wrappedValue = SMAppService.mainApp.status
+            ) { [status = $status, error = $error] _ in
+                let current = SMAppService.mainApp.status
+                if current != status.wrappedValue { error.wrappedValue = nil }
+
+                status.wrappedValue = current
             }
         }
         .onDisappear { activationObserver = nil }
@@ -107,12 +111,16 @@ struct SettingsView: View {
                 try SMAppService.mainApp.unregister()
             }
 
+            status = SMAppService.mainApp.status
             error = nil
-        } catch {
-            self.error = "Upkeep couldn’t change this setting. Check Login Items in System Settings."
-        }
 
-        status = SMAppService.mainApp.status
+            if enabled && status != .enabled && status != .requiresApproval {
+                error = "macOS couldn’t confirm that Upkeep will open at login."
+            }
+        } catch {
+            status = SMAppService.mainApp.status
+            self.error = error.localizedDescription
+        }
     }
 }
 

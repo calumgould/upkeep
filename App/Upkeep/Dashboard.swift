@@ -103,6 +103,51 @@ final class Dashboard {
 
     var latestPreview: ReportSummary? { reports.first { $0.outcome != .archived } }
 
+    var currentProposals: [ReportSummary] {
+        var linked = Dictionary(
+            uniqueKeysWithValues: projects.compactMap { project in
+                project.repository.map { (project.id, $0) }
+            }
+        )
+
+        return reports.filter { report in
+            guard report.outcome == .preview, linked[report.project] == report.repo else { return false }
+
+            // History is newest first. A successful preview supersedes all earlier proposals, even with no diff.
+            linked.removeValue(forKey: report.project)
+            return report.hasProposedChanges
+        }
+    }
+
+    var changesToReview: [ReportSummary] {
+        currentProposals.filter { !isDismissed($0) }
+    }
+
+    func isDismissed(_ report: ReportSummary) -> Bool {
+        preferences?.dismissedReviewIDs?.contains(report.id) == true
+    }
+
+    func setReviewDismissed(_ dismissed: Bool, for report: ReportSummary) {
+        guard currentProposals.contains(report) else { return }
+
+        do {
+            try update { settings in
+                var ids = settings.dismissedReviewIDs ?? []
+
+                if dismissed {
+                    ids.insert(report.id)
+                } else {
+                    ids.remove(report.id)
+                }
+
+                settings.dismissedReviewIDs = ids.isEmpty ? nil : ids
+            }
+            actionError = nil
+        } catch {
+            actionError = error.localizedDescription
+        }
+    }
+
     var status: String {
         if previewing { return "Previewing updates…" }
 
@@ -150,7 +195,12 @@ final class Dashboard {
 
         do {
             let report = try await service.preview(profile, project: project, owner: owner, prompt: prompt, pi: pi)
+
+            // Keep the confirmed result even if the history refresh fails.
+            reports.removeAll { $0.id == report.id }
+            reports.insert(report, at: 0)
             await refresh()
+
             return report
         } catch {
             actionError = (error as? ServiceError ?? .response).localizedDescription

@@ -48,6 +48,42 @@ private func logoBitmap(_ color: NSColor) throws -> NSBitmapImageRep {
     #expect(try Profile.open(profile.folder).preferences.projects.first?.logo == png)
 }
 
+@Test func importsViewBoxOnlySVGsAsTransparentThumbnails() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let image = root.appending(path: "image.svg")
+    let svg = """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 300 150">
+          <rect x="20" y="20" width="260" height="110" fill="black"/>
+        </svg>
+        """
+    try Data(svg.utf8).write(to: image)
+
+    let png = try Logo.load(image)
+    let thumbnail = try #require(NSImage(data: png))
+    let bitmap = try #require(thumbnail.representations.first as? NSBitmapImageRep)
+
+    #expect(Logo.validPNG(png))
+    #expect(bitmap.pixelsWide == 128 && bitmap.pixelsHigh == 64)
+    #expect(Logo.isSilhouette(thumbnail))
+}
+
+@Test func rejectsRenamedImagesAndUnsafeSVGs() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let image = root.appending(path: "image.svg")
+    let png = try #require(logoBitmap(.red).representation(using: .png, properties: [:]))
+
+    for data in [
+        png, Data("<svg>".utf8), Data("<svg width='4097' height='100'/>".utf8),
+        Data("<!DOCTYPE svg><svg width='100' height='100'/>".utf8),
+    ] {
+        try data.write(to: image)
+
+        #expect(throws: ProjectError.logo) { try Logo.load(image) }
+    }
+}
+
 @Test func onlyTransparentBlackOrWhiteMarksUseTheSystemColour() throws {
     for (colour, expected) in [(NSColor.white, true), (.black, true), (.systemTeal, false)] {
         let bitmap = try logoBitmap(colour)

@@ -3,11 +3,14 @@ import SwiftUI
 struct ProjectList: View {
     let model: Dashboard
     @Binding var path: [Page]
+    let pending: Set<Project.ID>
 
     var body: some View {
         let list = RowList(items: model.projects) { project in
             let latest = model.latest(for: project)
-            let summary = latest?.title ?? project.preset?.title ?? "Local folder"
+            let needsReview = pending.contains(project.id)
+            let status = latest?.hasProposedChanges == true && !needsReview ? nil : latest?.title
+            let summary = status ?? project.preset?.title ?? "Local folder"
 
             Button {
                 path.append(.project(project))
@@ -18,7 +21,7 @@ struct ProjectList: View {
                     VStack(alignment: .leading, spacing: Dimens.Spacing.compact) {
                         Text(project.name).font(Typography.projectName)
                         HStack(spacing: Dimens.Spacing.compact) {
-                            if latest?.hasProposedChanges == true {
+                            if needsReview {
                                 Image(systemName: "plusminus.circle.fill").foregroundStyle(.tint)
                                     .accessibilityHidden(true)
                             }

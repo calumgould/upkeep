@@ -16,12 +16,13 @@ struct DashboardView: View {
         if let issue = model.statusIssue {
             Label(issue, systemImage: "exclamationmark.triangle")
                 .font(Typography.detail).fixedSize(horizontal: false, vertical: true)
-        } else if let report = model.latestPreview {
-            if report.hasProposedChanges {
-                proposalCard(report)
-            } else {
-                MaintenanceRow(report: report) { path.append(.maintenance(report)) }
-            }
+        } else if let report = model.latestPreview, !report.hasProposedChanges {
+            MaintenanceRow(report: report) { path.append(.maintenance(report)) }
+        }
+
+        let reviews = model.changesToReview
+        if !reviews.isEmpty {
+            ReviewQueue(model: model, reports: reviews, path: $path)
         }
 
         if model.projects.isEmpty {
@@ -29,37 +30,68 @@ struct DashboardView: View {
         } else {
             VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
                 SectionLabel("Projects").padding(.leading, Dimens.Spacing.compact)
-                ProjectList(model: model, path: $path)
+                ProjectList(model: model, path: $path, pending: Set(reviews.map(\.project)))
             }
         }
     }
+}
 
-    private func proposalCard(_ report: ReportSummary) -> some View {
-        let shape = RoundedRectangle(cornerRadius: Dimens.Radius.row)
-        return Button {
-            path.append(.maintenance(report))
-        } label: {
-            HStack(spacing: Dimens.Spacing.row) {
-                Image(systemName: "plusminus.circle.fill")
-                    .font(Typography.appTitle).foregroundStyle(.tint).accessibilityHidden(true)
+struct ReviewQueue: View {
+    let model: Dashboard
+    let reports: [ReportSummary]
+    @Binding var path: [Page]
 
-                VStack(alignment: .leading, spacing: Dimens.Spacing.compact) {
-                    HStack {
-                        Text("Changes to review").font(Typography.heading)
-                        Spacer(minLength: 0)
-                        Text(report.timestamp.formatted(date: .abbreviated, time: .shortened))
-                            .font(Typography.detail).foregroundStyle(.secondary)
-                    }
-                    Text(verbatim: "\(report.owner)/\(report.repo)")
-                        .font(Typography.detail).lineLimit(1).truncationMode(.middle)
-                }
-
-                Image(systemName: "chevron.right").font(Typography.disclosure).foregroundStyle(.tint)
+    var body: some View {
+        let rows = VStack(spacing: Dimens.Spacing.compact) {
+            ForEach(reports) { report in
+                reviewRow(report)
             }
-            .padding(Dimens.Spacing.medium)
-            .background(.tint.opacity(0.1), in: shape)
-            .overlay(shape.strokeBorder(.tint.opacity(0.3)))
         }
-        .buttonStyle(HoverStyle())
+
+        VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
+            SectionLabel("Changes to review").padding(.leading, Dimens.Spacing.compact)
+
+            ViewThatFits(in: .vertical) {
+                rows.fixedSize(horizontal: false, vertical: true)
+                ScrollView { rows }
+            }
+            .frame(maxHeight: Dimens.Layout.reviewMaxHeight)
+        }
+    }
+
+    private func reviewRow(_ report: ReportSummary) -> some View {
+        let shape = RoundedRectangle(cornerRadius: Dimens.Radius.row)
+        return HStack(spacing: Dimens.Spacing.compact) {
+            Button {
+                path.append(.maintenance(report))
+            } label: {
+                HStack(spacing: Dimens.Spacing.row) {
+                    Image(systemName: "plusminus.circle.fill")
+                        .font(Typography.heading).foregroundStyle(.tint).accessibilityHidden(true)
+                    Text(verbatim: report.repo)
+                        .font(Typography.repository).lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 0)
+                    Text(report.timestamp.formatted(date: .abbreviated, time: .shortened))
+                        .font(Typography.detail).foregroundStyle(.secondary).fixedSize()
+                    Image(systemName: "chevron.right").font(Typography.disclosure).foregroundStyle(.tint)
+                }
+                .padding(Dimens.Spacing.row)
+            }
+            .buttonStyle(HoverStyle())
+            .help("Open report for \(report.owner)/\(report.repo)")
+
+            Button("Dismiss Review", systemImage: "xmark") {
+                model.setReviewDismissed(true, for: report)
+            }
+            .labelStyle(.iconOnly)
+            .buttonStyle(.borderless)
+            .frame(width: Dimens.Control.minimumHeight, height: Dimens.Control.minimumHeight)
+            .padding(.trailing, Dimens.Spacing.compact)
+            .help("Dismiss Review for \(report.repo). Restore it from History.")
+            .accessibilityLabel("Dismiss Review for \(report.repo)")
+            .disabled(!model.canStart)
+        }
+        .background(.tint.opacity(0.1), in: shape)
+        .overlay(shape.strokeBorder(.tint.opacity(0.3)))
     }
 }

@@ -1,0 +1,64 @@
+# Projects, prompts and reports
+
+## Add a project
+
+Choose **Add Project…** (+).
+
+1. If you have a local checkout, click **Choose Folder…**. Upkeep suggests a name and project type. A folder is required for **Local only** projects.
+2. For previews, choose **Browse…** or enter the GitHub repository name without the owner or `.git` suffix.
+3. Check the name and project type. Add a logo or project notes if needed, then choose **Add Project**.
+
+Upkeep supports active, non-fork repositories that your personal GitHub account owns and that use `main` as the default branch. If you own more than 2,000 repositories, enter the name directly.
+
+Previews use GitHub, not your checkout. Click the local path on the project screen to open it in Finder. The editor shortcut opens your checkout.
+
+**Choose Logo…** accepts PNG, JPEG and static SVG files up to 4 MB and 4,096 pixels per side. Upkeep saves a PNG thumbnail up to 128 pixels per side in your profile. An SVG with light and dark colours keeps one version.
+
+## Project types
+
+The project type selects the default maintenance prompt. Choose a type yourself or use **Detect** with a linked folder.
+
+| Type | When Upkeep suggests it |
+| --- | --- |
+| Monorepo | The root `package.json` declares workspaces, or Upkeep finds at least two packages. The root manifest is optional. |
+| React Native (Expo) | The root package includes React, React Native and Expo. |
+| React app | The root package includes React without React Native or Expo. |
+| Node.js / TypeScript | The root package declares `engines.node`, `typescript` or `@types/node` and has no React, React Native or Expo dependencies. |
+| Local only | Upkeep can’t identify a supported type. You can still open the folder in your editor. |
+
+Detection checks for monorepos first. A nested `package.json` counts only if it declares a name, scripts, dependencies or an entry point. A file that only sets the module type doesn’t count.
+
+Upkeep skips links, hidden folders and common dependency and build folders. It checks up to 10,000 entries, eight levels deep, and reads up to 32 nested `package.json` files. Choose a type manually if the suggestion doesn’t fit.
+
+## Prompts and models
+
+The built-in prompts ask Pi to check every direct dependency against its registry, including major releases outside the declared range. Pi should test compatible upgrades, respect patches, exclusions and release safeguards, and explain deferred upgrades by shared constraint. Custom prompts replace these instructions.
+
+- **Settings → Maintenance Prompts** changes or resets the instructions for a project type. The monorepo prompt covers the root, nested packages and API tests. The Expo and monorepo prompts keep the current Expo SDK. The Node.js and monorepo prompts tell Pi to avoid migrations and live services. These instructions don’t block network access.
+- **Edit Project… → Project notes** adds instructions for one repository. List the checks to run, packages to keep compatible and any services to avoid. Don’t include secrets.
+- **New Preview…** lets you edit the combined prompt for one run. Check the GitHub account, repository, model and thinking level before you choose **Start Preview**.
+
+Upkeep follows Pi’s defaults unless you override them in **Settings → Pi Model**. **Follow Pi** clears both overrides. Upkeep won’t substitute another model. If a thinking level is unavailable, it uses the next higher level or the highest available level.
+
+## Review a preview
+
+**Changes to review** lists the latest proposal for each linked project, newest first. A successful preview replaces the previous proposal or clears it if there are no changes. A failed preview leaves the proposal in place.
+
+Choose a report on the dashboard or project screen, or open **History** (⌘Y). **Changes proposed** and **No changes made** describe the diff, not whether checks passed. Review the changes and check Pi’s summary for failed or skipped checks.
+
+Click **×** beside a proposal or **Dismiss Review** in the report to hide it. To undo this, open the current proposal in **History** and choose **Restore Review**. Upkeep saves this choice in `Upkeep.json` for that report only. It doesn’t change the report or apply the diff.
+
+**Open in Editor** opens `report.md` and, when present, `change.diff` in the editor you chose in **Settings**. Otherwise, macOS uses the default app for each file type. **Actions** (…) lets you show the report in Finder, copy the report or copy the diff. Check for sensitive information before sharing.
+
+Reports include the provider, model, thinking level and duration. If Pi doesn’t report a thinking level, Upkeep labels the requested level. Failed runs save an error report without a partial diff.
+
+## Profile and reports
+
+Upkeep creates `~/Library/Application Support/Upkeep/Profile/` on first launch. Choose **Open Profile Folder** in Settings for `Upkeep.json` or **Open Reports Folder** in History for `reports/`.
+
+To use a profile from an earlier build:
+
+1. Quit Upkeep and open `~/Library/Application Support/` in Finder. Create `Upkeep` if needed.
+2. Move any existing `Upkeep/Profile` folder somewhere safe. Don’t merge profiles.
+3. Copy the old profile into `Upkeep` and name it `Profile`. Check that it contains `Upkeep.json` and `reports/` directly.
+4. Open Upkeep and check your projects, prompts and history. Upkeep asks before it uses a saved editor you haven’t approved on this Mac.

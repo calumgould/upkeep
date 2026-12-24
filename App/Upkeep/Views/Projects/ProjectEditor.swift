@@ -25,6 +25,7 @@ struct ProjectEditor: View {
     @State var project: Project
     @State private var error: String?
     @State private var presetChosen = false
+    @State private var folderToDetect: URL?
     @State private var choosingFolder = false
     @State private var choosingLogo = false
     @State private var confirmingRemoval = false
@@ -32,13 +33,6 @@ struct ProjectEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: Dimens.Spacing.large) {
-            LabeledContent("Name") {
-                TextField("Project name", text: $project.name).textFieldStyle(.roundedBorder)
-            }
-
-            ProjectChecks(model: model, project: $project, presetChosen: $presetChosen, error: $error)
-            Divider()
-
             VStack(alignment: .leading, spacing: Dimens.Spacing.small) {
                 HStack {
                     Label("Project folder", systemImage: "folder").font(Typography.heading)
@@ -46,7 +40,11 @@ struct ProjectEditor: View {
                     Button("Choose Folder…") { choosingFolder = true }
                         .fileImporter(isPresented: $choosingFolder, allowedContentTypes: [.folder]) { result in
                             useSelection(result) {
-                                try project.chooseFolder($0, adding: adding, presetChosen: presetChosen)
+                                folderToDetect = try project.chooseFolder(
+                                    $0,
+                                    adding: adding,
+                                    presetChosen: presetChosen
+                                )
                             }
                         }
                         .fileDialogImportsUnresolvedAliases(true)
@@ -58,15 +56,23 @@ struct ProjectEditor: View {
                     .help(project.path ?? "Choose a folder to open this project in your editor.")
             }
 
+            ProjectChecks(
+                model: model,
+                project: $project,
+                presetChosen: $presetChosen,
+                folderToDetect: $folderToDetect,
+                error: $error
+            )
+
             HStack {
                 ProjectIcon(project: project)
                 Button(project.logo == nil ? "Choose Logo…" : "Replace Logo…") { choosingLogo = true }
-                    .fileImporter(isPresented: $choosingLogo, allowedContentTypes: [.png, .jpeg]) { result in
+                    .fileImporter(isPresented: $choosingLogo, allowedContentTypes: [.png, .jpeg, .svg]) { result in
                         useSelection(result) { project.logo = try Logo.load($0) }
                     }
                     .fileDialogImportsUnresolvedAliases(true)
                     .fileDialogConfirmationLabel("Choose Logo")
-                    .fileDialogMessage("PNG or JPEG, up to 4 MB")
+                    .fileDialogMessage("PNG, JPEG or static SVG, up to 4 MB")
 
                 if project.logo != nil {
                     Button("Remove Logo") {
@@ -105,7 +111,8 @@ struct ProjectEditor: View {
                 Button(adding ? "Add Project" : "Save") { commit { try model.save(project) } }
                     .keyboardShortcut(.defaultAction)
                     .disabled(
-                        !project.hasSource || project.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                        folderToDetect != nil || !project.hasSource
+                            || project.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                     )
             }
         }

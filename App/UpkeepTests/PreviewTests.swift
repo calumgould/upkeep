@@ -214,6 +214,102 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     #expect(model.statusIssue == nil && model.reports.first?.outcome == .blocked)
 }
 
+private func result(
+    _ date: Int64,
+    project: String = "sample",
+    repo: String = "app",
+    outcome: ReportSummary.Outcome = .preview,
+    summary: String = "Changes proposed"
+) -> ReportSummary {
+    ReportSummary(
+        id: String(format: "%064lld", date),
+        project: project,
+        owner: "example",
+        repo: repo,
+        date: date,
+        outcome: outcome,
+        summary: summary
+    )
+}
+
+private func history(_ reports: ReportSummary...) throws -> String {
+    String(decoding: try JSONEncoder().encode(["reports": reports]), as: UTF8.self)
+}
+
+@MainActor @Test func reviewsFollowTheLastSuccessfulPreviewForEachLinkedRepository() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let other = Project(id: "other", name: "Other", preset: .expo, repository: "mobile")
+    let proposal = result(2)
+    let mobile = result(3, project: other.id, repo: "mobile")
+    let failure = result(4, outcome: .blocked, summary: "Preview failed")
+    let fixture = try Fixture([
+        history(result(6, repo: "old"), result(5, outcome: .archived), failure, mobile, proposal, result(1)),
+        history(result(7, summary: "No changes made"), failure, mobile, proposal),
+    ])
+    let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
+    try model.save(project)
+    try model.save(other)
+    await model.refresh()
+
+    #expect(model.changesToReview == [mobile, proposal])
+    #expect(model.latest(for: project) == failure)
+
+    await model.refresh()
+    #expect(model.changesToReview == [mobile])
+
+    try model.remove(other)
+    #expect(model.changesToReview.isEmpty)
+    #expect(model.reports.contains(mobile))
+}
+
+@MainActor @Test func aConfirmedNoChangePreviewClearsTheQueueEvenIfHistoryFails() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let proposal = result(1)
+    let clean = result(2, summary: "No changes made")
+    let reply = try JSONEncoder().encode(["report": clean])
+    let fixture = try Fixture([history(proposal), String(decoding: reply, as: UTF8.self), "{}"])
+    let model = Dashboard(root: root, service: MaintenanceClient(exchange: fixture.exchange))
+    try model.save(project)
+    await model.refresh()
+    #expect(model.changesToReview == [proposal])
+
+    let preview = await model.preview(project, owner: "example", prompt: "Check updates.", pi: pi)
+
+    #expect(preview == clean && model.statusIssue != nil)
+    #expect(model.changesToReview.isEmpty && model.reports == [clean, proposal])
+}
+
+@MainActor @Test func dismissingAReviewPersistsOnlyForThatReportAndRespectsExternalEdits() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let first = result(1)
+    let second = result(2)
+    let fixture = try Fixture([history(first), history(first), history(second, first)])
+    let client = MaintenanceClient(exchange: fixture.exchange)
+    let model = Dashboard(root: root, service: client)
+    try model.save(project)
+    await model.refresh()
+    model.setReviewDismissed(true, for: first)
+
+    let restored = Dashboard(root: root, service: client)
+    await restored.refresh()
+    #expect(restored.changesToReview.isEmpty && restored.reports == [first])
+
+    restored.setReviewDismissed(false, for: first)
+    #expect(restored.changesToReview == [first])
+    #expect(Dashboard(root: root).preferences?.dismissedReviewIDs == nil)
+
+    model.setReviewDismissed(false, for: first)
+    #expect(model.actionError != nil && model.changesToReview.isEmpty)
+
+    restored.setReviewDismissed(true, for: first)
+    await restored.refresh()
+    #expect(restored.changesToReview == [second])
+    #expect(restored.currentProposals == [second])
+}
+
 @Test func editorOpensTheReportWithItsOptionalDiffAndRejectsLinks() throws {
     let manager = FileManager.default
     let root = try temporaryFolder()
