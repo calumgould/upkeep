@@ -22,7 +22,7 @@ const api = (
   endpoint: string,
   timeout = 120_000,
   body?: object,
-  method = body ? 'POST' : 'GET'
+  method: 'GET' | 'POST' | 'PUT' = body ? 'POST' : 'GET'
 ) => {
   const gh = findTool('gh').path
   const args = ['api', '--hostname', 'github.com', '--method', method, endpoint]
@@ -63,7 +63,7 @@ const api = (
   }
 }
 
-export const githubJSON = (endpoint: string, body?: object, method?: 'PUT' | 'PATCH'): unknown =>
+export const githubJSON = (endpoint: string, body?: object, method?: 'PUT'): unknown =>
   JSON.parse(api(endpoint, undefined, body, method).toString('utf8'))
 
 const json = (endpoint: string, timeout?: number): unknown =>

@@ -200,10 +200,8 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     try model.approve(.pullRequest, for: target)
     let reopened = Dashboard(root: root, service: client)
     #expect(try !reopened.allows(.mergePullRequest, for: target))
-    #expect(try !reopened.allows(.pushToMain, for: target))
     try reopened.approve(.mergePullRequest, for: target)
     #expect(try reopened.allows(.mergePullRequest, for: target))
-    #expect(try !reopened.allows(.pushToMain, for: target))
 
     let task = try #require(run(reopened))
     let completed = await task.value
@@ -460,12 +458,6 @@ private func history(_ reports: ReportSummary...) throws -> String {
     proposal.delivery = Delivery(state: .merged, number: 71, sha: sha)
     model.record(proposal)
     #expect(proposal.valid && model.changesToReview.isEmpty)
-
-    var pushed = result(2, runMode: .pushToMain)
-    pushed.validationStatus = .passed
-    pushed.delivery = Delivery(state: .pushed, sha: sha)
-    model.record(pushed)
-    #expect(pushed.valid && model.currentProposals.isEmpty && model.reports.count == 2)
 }
 
 @MainActor @Test func recentReportsStaySeparateFromReviewsAndOnlyDismissTheLatestResult() async throws {

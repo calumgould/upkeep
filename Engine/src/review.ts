@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { applyToCheckout, checkCheckout } from '#src/integrations/checkout'
 import { withWorkspace } from '#src/integrations/container'
 import { snapshot } from '#src/integrations/github'
-import { checkDirectPush, pushToMain, squashMerge } from '#src/integrations/publish'
+import { squashMerge } from '#src/integrations/publish'
 import {
   changedFiles,
   checkMain,
@@ -138,10 +138,6 @@ const deliver = async (
       : undefined
   checkMain(prepared)
 
-  if (automatic?.runMode === 'pushToMain') {
-    checkDirectPush(prepared)
-  }
-
   const verifyTarget = (reservation?: Delivery) => {
     if (currentReview(request, automatic, reservation).checkout !== checkout) {
       throw new PreviewError('The linked folder changed. Review the changes again.')
@@ -161,10 +157,6 @@ const deliver = async (
     ? `Check GitHub for branch ${prepared.branch} and its pull request.`
     : 'Check your local changes with git status.'
 
-  if (automatic?.runMode === 'pushToMain') {
-    advice = 'Check the commit history on main before starting another run.'
-  }
-
   const pending: Delivery = { state: 'pending', message: `Outcome not confirmed. ${advice}` }
 
   // Reserve the review before the first write. Never repeat a write with an unknown outcome.
@@ -182,22 +174,17 @@ const deliver = async (
       const sha = createCommit(prepared, files)
       const recheck = () => verifyTarget(pending)
 
-      if (automatic?.runMode === 'pushToMain') {
-        pushToMain(prepared, sha, recheck)
-        result = { state: 'pushed', sha }
-      } else {
-        recheck()
-        number = openPullRequest(prepared, sha)
-        result = { state: 'opened', number }
+      recheck()
+      number = openPullRequest(prepared, sha)
+      result = { state: 'opened', number }
 
-        if (automatic?.runMode === 'mergePullRequest') {
-          advice = `Check pull request #${number} on GitHub.`
-          pending.number = number
-          pending.message = `Merge not confirmed. ${advice}`
-          writeRecord(path, JSON.stringify(pending))
-          const merged = await squashMerge(prepared, number, sha, recheck)
-          result = { state: 'merged', number, sha: merged }
-        }
+      if (automatic?.runMode === 'mergePullRequest') {
+        advice = `Check pull request #${number} on GitHub.`
+        pending.number = number
+        pending.message = `Merge not confirmed. ${advice}`
+        writeRecord(path, JSON.stringify(pending))
+        const merged = await squashMerge(prepared, number, sha, recheck)
+        result = { state: 'merged', number, sha: merged }
       }
     } else if (checkout) {
       applyToCheckout(checkout, diff)
@@ -227,8 +214,7 @@ export const publishValidated = async (
   const { diff, validation, changes } = result
 
   if (
-    run.runMode === 'reportOnly' ||
-    run.runMode === 'manualReview' ||
+    (run.runMode !== 'pullRequest' && run.runMode !== 'mergePullRequest') ||
     !approval ||
     !diff ||
     validation?.status !== 'passed'

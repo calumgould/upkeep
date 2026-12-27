@@ -40,11 +40,10 @@ Choose **Run mode** below **Project type** when you add or edit a project. This 
 - **Manual review** queues proposed changes under **Changes to review**. You can apply a validated patch locally or open a pull request.
 - **Open Pull Request** opens a ready-for-review PR against `main` and leaves it open.
 - **Open and merge PR** opens a PR and waits up to 15 minutes for GitHub checks and required reviews. If GitHub clears the PR, Upkeep squash merges it. Otherwise, it leaves the PR open and links to it from the report.
-- **Push directly to main** updates an unprotected `main` without a PR or GitHub review. It doesn’t wait for CI. Upkeep never force-pushes.
 
-All three publishing modes can publish any supported patch that passes validation, including source repairs. GitHub workflows can run as a result. These modes don’t change your local checkout. Closing the panel doesn’t stop the run.
+Both PR modes can publish any supported patch that passes validation, including source repairs. GitHub workflows can run as a result. These modes don’t change your local checkout. Closing the panel doesn’t stop the run.
 
-Before the first run in each publishing mode, check the account, repository and action. Choose **Allow and Start Run** to approve that combination on this Mac. Permission to open PRs doesn’t allow merges or direct pushes. Copying a profile doesn’t transfer approval. Select **Report only** or **Manual review** to prevent automatic publishing.
+Before the first run in each publishing mode, check the account, repository and action. Choose **Allow and Start Run** to approve that combination on this Mac. Permission to open PRs doesn’t allow merges. Copying a profile doesn’t transfer approval. Select **Report only** or **Manual review** to prevent automatic publishing.
 
 ## Prompts and models
 

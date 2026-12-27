@@ -252,7 +252,7 @@ export const history = (profile: string, project?: string) => {
 
     if (
       entry.summary === 'Changes proposed' &&
-      !['applied', 'opened', 'merged', 'pushed'].includes(entry.delivery?.state ?? '')
+      !['applied', 'opened', 'merged'].includes(entry.delivery?.state ?? '')
     ) {
       retained.add(entry.id)
       const failure = failures.get(entry.project)
@@ -341,9 +341,7 @@ export const currentReview = (request: Review, automatic?: Preview, reservation?
     latest.owner !== owner ||
     !isDeepStrictEqual(latest.delivery, reservation) ||
     settings.dismissedReviewIDs?.includes(id) ||
-    (automatic
-      ? latest.runMode !== automatic.runMode
-      : latest.runMode === 'mergePullRequest' || latest.runMode === 'pushToMain') ||
+    (automatic ? latest.runMode !== automatic.runMode : latest.runMode === 'mergePullRequest') ||
     (latest.runMode === 'pullRequest' && destination !== 'pullRequest')
   ) {
     throw new PreviewError('This review is no longer available. Refresh and check the project.')

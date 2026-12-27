@@ -167,23 +167,3 @@ export const squashMerge = async (
     'GitHub didn’t clear the PR for merging within 15 minutes. Check the required reviews and checks.'
   )
 }
-
-export const checkDirectPush = (plan: Plan) => {
-  if (protectedMain(plan)) {
-    throw new PreviewError('Upkeep won’t push directly to protected main.')
-  }
-}
-
-export const pushToMain = (plan: Plan, sha: string, checkApproval: () => void) => {
-  checkMain(plan)
-  checkDirectPush(plan)
-  checkApproval()
-  const result = githubJSON(
-    `repos/${plan.owner}/${plan.repo}/git/refs/heads/main`,
-    { sha, force: false },
-    'PATCH'
-  )
-  z.object({ ref: z.literal('refs/heads/main'), object: z.object({ sha: z.literal(sha) }) }).parse(
-    result
-  )
-}

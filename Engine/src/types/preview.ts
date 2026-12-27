@@ -41,18 +41,11 @@ export const modelID = z
 
 export const thinking = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
-export const runMode = z.enum([
-  'reportOnly',
-  'manualReview',
-  'pullRequest',
-  'mergePullRequest',
-  'pushToMain',
-])
+export const runMode = z.enum(['reportOnly', 'manualReview', 'pullRequest', 'mergePullRequest'])
 
 export const approvalFiles = {
   pullRequest: 'approved-pull-requests.json',
   mergePullRequest: 'approved-merges.json',
-  pushToMain: 'approved-pushes.json',
 }
 
 export const runModeTitle = {
@@ -60,7 +53,6 @@ export const runModeTitle = {
   manualReview: 'Manual review',
   pullRequest: 'Open Pull Request',
   mergePullRequest: 'Open and merge PR',
-  pushToMain: 'Push directly to main',
 }
 
 export const pullRequestTarget = z.strictObject({
@@ -87,7 +79,6 @@ export const delivery = z.discriminatedUnion('state', [
     number: z.int().positive(),
     sha: z.string().regex(/^[a-f0-9]{40}$/),
   }),
-  z.object({ state: z.literal('pushed'), sha: z.string().regex(/^[a-f0-9]{40}$/) }),
   z.object({ state: z.literal('applied') }),
   z.object({ state: z.literal('opened'), number: z.int().positive() }),
 ])

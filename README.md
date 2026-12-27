@@ -1,6 +1,6 @@
 # Upkeep
 
-A Mac menu bar app for reviewing dependency updates. Pi works on a disposable copy of `main`. Upkeep checks the patch independently and saves a report and diff. You can [apply changes locally](docs/projects.md#apply-changes), open or merge pull requests, or push validated changes directly to `main`.
+A Mac menu bar app for reviewing dependency updates. Pi works on a disposable copy of `main`. Upkeep checks the patch independently and saves a report and diff. You can [apply changes locally](docs/projects.md#apply-changes) or have Upkeep open and optionally merge a pull request.
 
 ## Setup
 

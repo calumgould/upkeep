@@ -8,7 +8,7 @@ enum ReviewDestination: String, Codable, Identifiable {
 }
 
 struct Delivery: Hashable, Codable {
-    enum State: String, Codable { case pending, failed, applied, opened, merged, pushed }
+    enum State: String, Codable { case pending, failed, applied, opened, merged }
 
     let state: State
     var number: Int?
@@ -21,8 +21,7 @@ struct Delivery: Hashable, Codable {
         case .opened: (number ?? 0) > 0
         case .applied: true
         case .failed, .pending: message.map(validText) == true && (number ?? 1) > 0
-        case .merged, .pushed:
-            sha?.wholeMatch(of: /[a-f0-9]{40}/) != nil && (state == .merged ? (number ?? 0) > 0 : number == nil)
+        case .merged: (number ?? 0) > 0 && sha?.wholeMatch(of: /[a-f0-9]{40}/) != nil
         }
     }
 
@@ -31,7 +30,6 @@ struct Delivery: Hashable, Codable {
         case .applied: "Applied locally"
         case .opened: "Pull request #\(number ?? 0)"
         case .merged: "Merged PR #\(number ?? 0)"
-        case .pushed: "Pushed to main"
         case .pending: "Check outcome"
         case .failed: "Action failed"
         }
