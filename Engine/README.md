@@ -1,6 +1,6 @@
 # Upkeep engine
 
-This TypeScript engine downloads repositories and gives Pi a disposable workspace for the [Upkeep Mac app](../README.md). All [run modes](../docs/projects.md#run-modes) check proposed changes in a fresh container and save reports. Only **Open Pull Request** can publish automatically, with prior approval for the account and repository on this Mac.
+This TypeScript engine downloads repositories and gives Pi a disposable workspace for the [Upkeep Mac app](../README.md). All [run modes](../docs/projects.md#run-modes) check proposed changes in a fresh container and save reports. Automatic publishing requires separate approval for each action, account and repository on this Mac.
 
 ## Local setup
 

@@ -133,7 +133,7 @@ export const pullRequestFiles = (plan: Plan, patch: string, scratch: string) => 
   return { base_tree: base, tree }
 }
 
-export const openPullRequest = (plan: Plan, files: ReturnType<typeof pullRequestFiles>) => {
+export const createCommit = (plan: Plan, files: ReturnType<typeof pullRequestFiles>) => {
   const path = `repos/${plan.owner}/${plan.repo}`
   const tree = objectID.parse(githubJSON(`${path}/git/trees`, files))
   checkOwner({ login: plan.owner, id: plan.ownerID })
@@ -146,13 +146,18 @@ export const openPullRequest = (plan: Plan, files: ReturnType<typeof pullRequest
     })
   )
 
+  return commit.sha
+}
+
+export const openPullRequest = (plan: Plan, sha: string) => {
+  const path = `repos/${plan.owner}/${plan.repo}`
   checkMain(plan)
   const ref = `refs/heads/${plan.branch}`
   const expected = z.object({
     ref: z.literal(ref),
-    object: z.object({ sha: z.literal(commit.sha) }),
+    object: z.object({ sha: z.literal(sha) }),
   })
-  expected.parse(githubJSON(`${path}/git/refs`, { ref, sha: commit.sha }))
+  expected.parse(githubJSON(`${path}/git/refs`, { ref, sha }))
 
   checkMain(plan)
   expected.parse(githubJSON(`${path}/git/ref/heads/${plan.branch}`))
@@ -170,7 +175,7 @@ export const openPullRequest = (plan: Plan, files: ReturnType<typeof pullRequest
   return z
     .object({
       number: z.int().positive(),
-      head: z.object({ sha: z.literal(commit.sha) }),
+      head: z.object({ sha: z.literal(sha) }),
       base: z.object({ ref: z.literal('main') }),
     })
     .parse(pull).number

@@ -12,7 +12,7 @@ import preview from './preview.ts'
 import review from './review.ts'
 import checkSetup from './setup.ts'
 
-const handle = (command: z.infer<typeof request>) => {
+const handle = async (command: z.infer<typeof request>) => {
   switch (command.action) {
     case 'piModels':
       return piModels()
@@ -36,7 +36,7 @@ const handle = (command: z.infer<typeof request>) => {
     case 'confirmReview':
       return review(command)
     case 'preview':
-      return { report: preview(command) }
+      return { report: await preview(command) }
   }
 }
 
@@ -49,7 +49,7 @@ try {
 
   const command = request.parse(JSON.parse(readFileSync(0, 'utf8')))
 
-  process.stdout.write(JSON.stringify(handle(command)))
+  process.stdout.write(JSON.stringify(await handle(command)))
 } catch (error) {
   process.stdout.write(JSON.stringify({ error: messageFor(error) }))
   process.exitCode = 1

@@ -5,9 +5,11 @@ import { join } from 'node:path'
 import { applyToCheckout, checkCheckout } from '#src/integrations/checkout'
 import { withWorkspace } from '#src/integrations/container'
 import { snapshot } from '#src/integrations/github'
+import { checkDirectPush, pushToMain, squashMerge } from '#src/integrations/publish'
 import {
   changedFiles,
   checkMain,
+  createCommit,
   openPullRequest,
   pullRequestFiles,
 } from '#src/integrations/pullRequest'
@@ -121,7 +123,7 @@ const confirm = (request: Extract<Review, { action: 'confirmReview' }>) => {
   return deliver(request, prepared, folder, diff)
 }
 
-const deliver = (
+const deliver = async (
   request: Review,
   prepared: Plan,
   folder: string,
@@ -136,20 +138,33 @@ const deliver = (
       : undefined
   checkMain(prepared)
 
-  if (currentReview(request).checkout !== checkout) {
-    throw new PreviewError('The linked folder changed. Review the changes again.')
+  if (automatic?.runMode === 'pushToMain') {
+    checkDirectPush(prepared)
   }
 
-  if (automatic) {
-    checkProject(automatic)
-    checkApproval(automatic.profile, prepared)
+  const verifyTarget = (reservation?: Delivery) => {
+    if (currentReview(request, automatic, reservation).checkout !== checkout) {
+      throw new PreviewError('The linked folder changed. Review the changes again.')
+    }
+
+    if (automatic) {
+      checkProject(automatic)
+      checkApproval(automatic.profile, prepared, automatic.runMode)
+    }
   }
+
+  verifyTarget()
 
   checkLocal(prepared, diff)
   const path = join(folder, 'delivery.json')
-  const advice = files
+  let advice = files
     ? `Check GitHub for branch ${prepared.branch} and its pull request.`
     : 'Check your local changes with git status.'
+
+  if (automatic?.runMode === 'pushToMain') {
+    advice = 'Check the commit history on main before starting another run.'
+  }
+
   const pending: Delivery = { state: 'pending', message: `Outcome not confirmed. ${advice}` }
 
   // Reserve the review before the first write. Never repeat a write with an unknown outcome.
@@ -160,10 +175,30 @@ const deliver = (
   }
 
   let result: Delivery
+  let number: number | undefined
 
   try {
     if (files) {
-      result = { state: 'opened', number: openPullRequest(prepared, files) }
+      const sha = createCommit(prepared, files)
+      const recheck = () => verifyTarget(pending)
+
+      if (automatic?.runMode === 'pushToMain') {
+        pushToMain(prepared, sha, recheck)
+        result = { state: 'pushed', sha }
+      } else {
+        recheck()
+        number = openPullRequest(prepared, sha)
+        result = { state: 'opened', number }
+
+        if (automatic?.runMode === 'mergePullRequest') {
+          advice = `Check pull request #${number} on GitHub.`
+          pending.number = number
+          pending.message = `Merge not confirmed. ${advice}`
+          writeRecord(path, JSON.stringify(pending))
+          const merged = await squashMerge(prepared, number, sha, recheck)
+          result = { state: 'merged', number, sha: merged }
+        }
+      }
     } else if (checkout) {
       applyToCheckout(checkout, diff)
       result = { state: 'applied' }
@@ -171,7 +206,7 @@ const deliver = (
       throw new PreviewError('Link a local checkout.')
     }
   } catch (error) {
-    result = { state: 'failed', message: `${messageFor(error)} ${advice}` }
+    result = { state: 'failed', number, message: `${messageFor(error)} ${advice}` }
   }
 
   try {
@@ -183,15 +218,21 @@ const deliver = (
   return { delivery: result }
 }
 
-export const publishValidated = (
+export const publishValidated = async (
   run: Preview,
   report: Report,
   result: { diff: string; validation: Validation | undefined; changes: Change[] }
-): Report => {
+): Promise<Report> => {
   const { approval, project, profile, owner, repo } = run
   const { diff, validation, changes } = result
 
-  if (run.runMode !== 'pullRequest' || !approval || !diff || validation?.status !== 'passed') {
+  if (
+    run.runMode === 'reportOnly' ||
+    run.runMode === 'manualReview' ||
+    !approval ||
+    !diff ||
+    validation?.status !== 'passed'
+  ) {
     return report
   }
 
@@ -206,7 +247,7 @@ export const publishValidated = (
     baseSHA: validation.baseSHA,
     patchSHA256: hash('sha256', diff),
   }
-  const { folder } = currentReview(request)
+  const { folder } = currentReview(request, run)
   const prepared = plan.parse({
     ...request,
     ...approval,
@@ -217,7 +258,7 @@ export const publishValidated = (
   })
 
   try {
-    return { ...report, ...deliver(request, prepared, folder, diff, run) }
+    return { ...report, ...(await deliver(request, prepared, folder, diff, run)) }
   } catch (error) {
     const delivery: Delivery = { state: 'failed', message: messageFor(error) }
     writeFileSync(join(folder, 'delivery.json'), JSON.stringify(delivery), {

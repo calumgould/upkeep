@@ -243,12 +243,12 @@ final class Dashboard {
         canStart && !runLimitReached && !runningProjects.contains(project.id) && target(for: project) != nil
     }
 
-    func allowsPullRequests(for target: PullRequestTarget) throws -> Bool {
-        try store.allowsPullRequests(for: target)
+    func allows(_ mode: RunMode, for target: PullRequestTarget) throws -> Bool {
+        try store.allows(mode, for: target)
     }
 
-    func approvePullRequests(for target: PullRequestTarget) throws {
-        try store.approvePullRequests(for: target)
+    func approve(_ mode: RunMode, for target: PullRequestTarget) throws {
+        try store.approve(mode, for: target)
     }
 
     func startRun(
@@ -261,9 +261,9 @@ final class Dashboard {
     ) -> Task<ReportSummary?, Never>? {
         guard canRun(project), let profile else { return nil }
 
-        if runMode == .pullRequest {
+        if runMode.publishes {
             guard let approval, approval.owner == owner, approval.repo == project.repository,
-                (try? allowsPullRequests(for: approval)) == true
+                (try? allows(runMode, for: approval)) == true
             else { return nil }
         }
 

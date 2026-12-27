@@ -197,8 +197,14 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     }
 
     #expect(run(model) == nil)
-    try model.approvePullRequests(for: target)
+    try model.approve(.pullRequest, for: target)
     let reopened = Dashboard(root: root, service: client)
+    #expect(try !reopened.allows(.mergePullRequest, for: target))
+    #expect(try !reopened.allows(.pushToMain, for: target))
+    try reopened.approve(.mergePullRequest, for: target)
+    #expect(try reopened.allows(.mergePullRequest, for: target))
+    #expect(try !reopened.allows(.pushToMain, for: target))
+
     let task = try #require(run(reopened))
     let completed = await task.value
     #expect(completed == opened && reopened.changesToReview.isEmpty)
@@ -437,6 +443,29 @@ private func history(_ reports: ReportSummary...) throws -> String {
     model.record(proposal)
     #expect(model.currentProposals.isEmpty && model.recentReports.isEmpty)
     #expect(model.reports.count == 2 && model.reports.first == proposal)
+}
+
+@MainActor @Test func blockedMergesStayLinkedAndSuccessfulUpdatesLeaveTheQueue() throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = Dashboard(root: root, service: .bundled)
+    try model.save(project)
+    var proposal = result(1, runMode: .mergePullRequest)
+    proposal.validationStatus = .passed
+    proposal.delivery = Delivery(state: .failed, number: 71, message: "Checks failed.")
+    model.record(proposal)
+    #expect(model.changesToReview.first?.delivery?.number == 71)
+
+    let sha = String(repeating: "a", count: 40)
+    proposal.delivery = Delivery(state: .merged, number: 71, sha: sha)
+    model.record(proposal)
+    #expect(proposal.valid && model.changesToReview.isEmpty)
+
+    var pushed = result(2, runMode: .pushToMain)
+    pushed.validationStatus = .passed
+    pushed.delivery = Delivery(state: .pushed, sha: sha)
+    model.record(pushed)
+    #expect(pushed.valid && model.currentProposals.isEmpty && model.reports.count == 2)
 }
 
 @MainActor @Test func recentReportsStaySeparateFromReviewsAndOnlyDismissTheLatestResult() async throws {

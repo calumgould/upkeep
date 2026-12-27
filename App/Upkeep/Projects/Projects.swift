@@ -1,13 +1,37 @@
 import Foundation
 
 enum RunMode: String, Codable, CaseIterable {
-    case reportOnly, manualReview, pullRequest
+    case reportOnly, manualReview, pullRequest, mergePullRequest, pushToMain
 
     var title: String {
         switch self {
         case .reportOnly: "Report only"
         case .manualReview: "Manual review"
         case .pullRequest: "Open Pull Request"
+        case .mergePullRequest: "Open and merge PR"
+        case .pushToMain: "Push directly to main"
+        }
+    }
+
+    var approvalFile: String? {
+        switch self {
+        case .reportOnly, .manualReview: nil
+        case .pullRequest: "approved-pull-requests.json"
+        case .mergePullRequest: "approved-merges.json"
+        case .pushToMain: "approved-pushes.json"
+        }
+    }
+
+    var publishes: Bool { approvalFile != nil }
+
+    var publishingNotice: String {
+        switch self {
+        case .reportOnly, .manualReview: ""
+        case .pullRequest: "Upkeep will open a PR for validated changes. It won’t merge it."
+        case .mergePullRequest:
+            "Upkeep will open a PR and squash merge it into main if GitHub checks and reviews pass within 15 minutes."
+        case .pushToMain:
+            "Upkeep will push validated changes to main without a PR or GitHub review. Protected branches are skipped."
         }
     }
 }

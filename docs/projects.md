@@ -38,17 +38,19 @@ Choose **Run mode** below **Project type** when you add or edit a project. This 
 
 - **Report only** saves the result in **History** and shows it under **Recent reports**. It leaves pending reviews alone, even if Pi finds no changes.
 - **Manual review** queues proposed changes under **Changes to review**. You can apply a validated patch locally or open a pull request.
-- **Open Pull Request** automatically opens a ready-for-review PR against `main` when a supported patch passes validation. This includes source repairs. Upkeep never merges the PR or changes your checkout.
+- **Open Pull Request** opens a ready-for-review PR against `main` and leaves it open.
+- **Open and merge PR** opens a PR and waits up to 15 minutes for GitHub checks and required reviews. If GitHub clears the PR, Upkeep squash merges it. Otherwise, it leaves the PR open and links to it from the report.
+- **Push directly to main** updates an unprotected `main` without a PR or GitHub review. It doesn’t wait for CI. Upkeep never force-pushes.
 
-The first time you start an **Open Pull Request** run, check the account and repository and choose **Allow and Start Run**. This lets Upkeep create branches and PRs for that repository on this Mac. They can trigger GitHub workflows. Closing the panel doesn’t stop the run.
+All three publishing modes can publish any supported patch that passes validation, including source repairs. GitHub workflows can run as a result. These modes don’t change your local checkout. Closing the panel doesn’t stop the run.
 
-Approval applies only to **Open Pull Request** runs. Choose **Report only** or **Manual review** to prevent automatic publishing. Copying a profile to another Mac doesn’t transfer approval. Upkeep never publishes an earlier report automatically.
+Before the first run in each publishing mode, check the account, repository and action. Choose **Allow and Start Run** to approve that combination on this Mac. Permission to open PRs doesn’t allow merges or direct pushes. Copying a profile doesn’t transfer approval. Select **Report only** or **Manual review** to prevent automatic publishing.
 
 ## Prompts and models
 
 The built-in prompts ask Pi to check every direct dependency against its registry, including major releases outside the declared range. Pi should test compatible upgrades, respect patches, exclusions and release safeguards, and explain deferred upgrades by shared constraint. Custom prompts replace these instructions.
 
-- **Settings → Maintenance Prompts** changes or resets the instructions for a project type. The monorepo prompt covers the root, nested packages and API tests. The Expo and monorepo prompts keep the current Expo SDK. The Node.js and monorepo prompts tell Pi to avoid migrations and live services. These instructions don’t block network access.
+- **Settings → Maintenance Prompts** changes or resets the instructions for a project type. The monorepo prompt covers the root, nested packages and API tests. The Expo and monorepo prompts keep the current Expo SDK. The default prompts allow test migrations only on temporary databases created inside the container. They prohibit existing databases and live application services. These instructions don’t block network access. Upkeep preserves your custom prompts and notes.
 - **Edit Project… → Project notes** adds instructions for one repository. List the checks to run, packages to keep compatible and any services to avoid. Don’t include secrets.
 - **New Run…** starts with the project’s default mode and combined prompt. You can change both for this run only. Check the GitHub account, repository, model and thinking level before you choose **Start Run**.
 
@@ -72,14 +74,14 @@ If there’s no root `package.json` or no matching script, Upkeep skips the inst
 
 **Recent reports** shows the latest **Report only** result per linked project. Click a row to open the report. Click **×** to hide it until that project finishes another report-only run. The report stays in History.
 
-**Changes to review** lists the latest outstanding proposal for each linked project, newest first. A new proposal replaces the previous one. If Upkeep opens a PR or finds no changes, the queue clears for that project. A failed run leaves the previous proposal in place.
+**Changes to review** lists the latest outstanding proposal for each linked project, newest first. A new proposal replaces the previous one. If Upkeep completes the selected action or finds no changes, the queue clears for that project. A failed run leaves the previous proposal in place.
 
-For automatic PRs, open the project or **History** and choose the report to find **View on GitHub**. If a patch fails validation or Upkeep can’t open the PR, check the report under **Changes to review**.
+Open the project or **History** for links to the PR or commit. If validation or publishing fails, see **Changes to review**. Upkeep won’t switch to another publishing method. If `main` or the PR changed, inspect GitHub before starting another run.
 
 Use the clock on a project to see its latest 50 runs. The dashboard clock or **⌘Y** opens History for all projects. Both include older current reviews. **Diff saved** and **Changes proposed** both mean the run produced a diff. **No changes made** means it didn’t. These results are separate from Pi’s summary.
 
 - **Validation passed** means the locked install and all checks in the report passed on that patch. When you open the report, Upkeep checks that the saved diff still matches the patch. If the diff changed, start a new run.
-- **Validation failed** keeps the proposal and diff for review. Check the report for failed or skipped steps.
+- **Validation failed** keeps the proposal and diff for review. Check the report for failed or skipped steps. When available, the report includes an excerpt from each failed command. Upkeep filters common credentials, but check for sensitive data before sharing.
 - **Not validated** means Upkeep found no matching scripts or the report has no validation result.
 
 Click **×** beside a proposal or **Dismiss Review** in the report to hide it. To undo this, open the current proposal in **History** and choose **Restore Review**. Upkeep saves this choice in `Upkeep.json` for that report only. It doesn’t change the report or apply the diff.

@@ -84,7 +84,8 @@ struct Panel: View {
                 case .projectHistory(let project):
                     RunHistoryView(model: model, path: $path, project: project).id(project.id)
                 case .maintenance(let report):
-                    MaintenanceReportView(model: model, report: report, path: $path).id(report)
+                    let current = model.reports.first { $0.id == report.id } ?? report
+                    MaintenanceReportView(model: model, report: current, path: $path).id(current)
                 case .project(let project):
                     ProjectReview(model: model, project: project, path: $path)
                 case .preview(let project):

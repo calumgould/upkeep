@@ -5,9 +5,9 @@ Use an Apple silicon Mac with macOS 27 or later. If an older build has automatio
 ## Tools
 
 - Install a stable Node.js 26.x release with Homebrew, the Node installer or nvm.
-- Sign in to `github.com` with GitHub CLI. Use the personal account that owns the repositories you want to preview. Report-only runs and manual previews only need read access. To open pull requests, the account also needs write access to **Contents** and **Pull requests** for the repository.
+- Sign in to `github.com` with GitHub CLI. Use the personal account that owns the repositories you want to preview. Report-only runs and manual previews only need read access. Publishing needs write access to **Contents**. PR modes also need write access to **Pull requests**. For automatic merges, enable squash merging and make sure GitHub CLI can read checks, commit statuses and reviews.
 - Install the Pi CLI globally with npm. Use a stable 1.x release from 1.11.0 onwards. Sign in with `/login` or save a literal API key for a built-in provider. Choose a default model with `/model` and press Ctrl+S.
-- Install Apple Container at `/usr/local/bin/container`. Upkeep was tested with version 1.8. Start the service and download the image as shown in the [setup steps](../README.md#setup).
+- Install Apple Container at `/usr/local/bin/container`. Upkeep was tested with version 1.8. Start the service and build the image as shown in the [setup steps](../README.md#setup). The build installs PostgreSQL 15 in the image, not on your Mac. Rebuild it when the [Containerfile](../Engine/container/Containerfile) changes.
 
 Upkeep looks for tools in standard locations, not in the project folder or your shell’s `PATH`. Pi can use a different nvm installation from Upkeep.
 
@@ -15,7 +15,7 @@ Upkeep looks for tools in standard locations, not in the project folder or your 
 
 Choose **Settings → Check Setup**. Upkeep checks Node, your GitHub account, Apple Container, the local image, Pi and your selected model. Only the GitHub account check goes online. The model check uses Pi’s local catalogue. It doesn’t verify provider credentials.
 
-- **Container or image unavailable:** Keep the service running. To test the image, run `container run --rm --init node:26-bookworm node --version`. The first run can download Apple’s init image.
+- **Container or image unavailable:** Keep the service running. Build `upkeep:node26-pg15` if it’s missing. To verify the server tools, run `container run --rm --init upkeep:node26-pg15 pg_ctl --version`. The first run can download Apple’s init image.
 - **Model unavailable:** Choose another model in **Settings → Pi Model**. Check for [unsupported provider settings](engine.md#pi-and-credentials).
 - **Repository missing:** Check the active GitHub account and [repository requirements](projects.md#add-a-project).
 

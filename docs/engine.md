@@ -16,21 +16,25 @@ All modes use the same workspace and validation steps. Upkeep records the mode i
 
 The engine accepts only the current, undismissed proposal with a passing validation and a matching patch digest. Pi takes no part in applying or publishing changes.
 
-- **Open Pull Request** requires prior approval for the GitHub login, repository name and both numeric IDs. Upkeep saves these in `approved-pull-requests.json` beside the profile folder, not inside it. The engine checks approval before the run and again before publishing. It uses the patch and validation from that run only.
+- Each publishing mode requires approval for the GitHub login, repository name and both numeric IDs. Upkeep stores approvals beside the profile folder in `approved-pull-requests.json`, `approved-merges.json` and `approved-pushes.json`. The engine checks approval before the run and again before publishing. It uses only the patch validated in that run.
 - For a manual action, Upkeep checks the account, repository and `main` again, replays the patch and reruns validation. It records the destination, file list and checks in `prepared.json`. Confirmation must match that plan within 15 minutes.
 
 Before writing, Upkeep checks the target again and creates `delivery.json` exclusively in the report folder. If the process stops before saving the outcome, the pending record blocks another attempt. See [Apply changes](projects.md#apply-changes) for recovery.
 
 - Locally, Upkeep checks the Git root, origin, branch, commit, working tree and original files. It runs `git apply --check --index` before applying without staging. Linked worktrees, sparse checkouts and custom local filters aren’t supported.
-- For a pull request, Upkeep compares the original files with the GitHub tree and reproduces the patch in a clean container without running project scripts. GitHub CLI sends the reviewed files to the Git data API, creates a commit and new branch, then opens the pull request. Only the engine uses GitHub CLI. Neither Pi nor the containers receive GitHub credentials.
+- For GitHub, Upkeep compares the original files with the GitHub tree and reproduces the patch in a clean container without running project scripts. The engine creates a commit with the validated base as its only parent. Neither Pi nor the containers receive GitHub credentials.
+- PR modes create a new branch and open a pull request. For automatic merges, Upkeep saves the PR number and checks GitHub every ten seconds for up to 15 minutes. It requires two consecutive clean results, passing checks if present, and no outstanding review requirement. It rechecks `main` and sends the expected PR head SHA with the squash request. GitHub checks the head SHA at merge time, not the base SHA.
+- Direct pushes require an unprotected `main` at the validated commit. The engine updates only `refs/heads/main` with `force: false`. GitHub rejects non-fast-forward updates.
 
-Upkeep limits each action to 100 files. It rejects links, mode changes, ambiguous paths, `.github` and common secret files. Pull requests require text files with at most 8 MiB of new content in total.
+Upkeep limits each action to 100 files. It rejects links, mode changes, ambiguous paths, `.github` and common secret files. GitHub updates require text files with at most 8 MiB of new content in total.
 
 ## Isolation and limits
 
 Only run checks on trusted repositories. The container can reach the internet and services on your network. Upkeep excludes common secret files such as `.env`, `.npmrc` and private keys, but it can’t identify every secret. Pi can send prompts, source and command output to the model.
 
-The engine requires a local `node:26-bookworm` image. It tries to install Corepack 0.37.0 under `/home/node/.local` for Yarn and pnpm. If the registry is unavailable, npm remains available. Commands run as `node` without Linux capabilities or privilege escalation.
+The engine uses the local [upkeep:node26-pg15 image](../Engine/container/Containerfile) for both Pi and validation. It includes Node.js 26 and PostgreSQL 15 tools without a running database server. Tests can create private clusters in the disposable VM. It tries to install Corepack 0.37.0 under `/home/node/.local` for Yarn and pnpm. If the registry is unavailable, npm remains available. Commands run as `node` without Linux capabilities or privilege escalation.
+
+For failed installs and checks, the container returns the last 16 KiB of combined output, omitting a partial first line. Upkeep strips terminal control sequences, filters common credentials and replaces URLs. It saves up to 50 lines and 3,072 characters per failed command in `report.md` and `report.json`. It doesn’t save successful command output.
 
 Each command has five minutes. Pi receives the last 16,000 characters of combined output. A Pi run has twenty minutes. Each container has a 30-minute limit, including setup. The archive limit is 100 MiB and the diff limit is 4 MiB.
 
@@ -55,7 +59,7 @@ The app starts a separate engine process for each JSON request over standard inp
 | `repositories` | Return the owner and eligible names. Check the account ID and login before and after browsing. Reject more than 2,000 results before filtering. |
 | `piModels` | Return supported chat models, thinking levels and available defaults. Non-reasoning models offer `off`. Only models that explicitly support `xhigh` or `max` offer those levels. |
 | `checkSetup` | Check local tools, the image and the model catalogue. Only `GET /user` goes online. See [Check setup](setup.md#check-setup). |
-| `preview` | Check the repository and `preset` against the saved project. Confirm the GitHub account. Run the confirmed prompt with `react`, `expo`, `node` or `monorepo`. Require `runMode` (`reportOnly`, `manualReview` or `pullRequest`) without changing the saved default. Only `pullRequest` requires and accepts `approval`. |
+| `preview` | Check the repository and `preset` against the saved project. Confirm the GitHub account. Run the confirmed prompt with `react`, `expo`, `node` or `monorepo`. Require `runMode` without changing the saved default. Only `pullRequest`, `mergePullRequest` and `pushToMain` require and accept `approval`. |
 | `status` | List the latest 50 readable summaries, optionally filtered by project ID before the limit. Combined history also includes each linked project’s latest report-only result. Both include current proposals and any newer failed review run for each proposal. Include dismissed proposals so you can restore them. Report-only and archived runs never replace proposals. A valid `preview` report takes priority over an archive with the same ID. |
 | `details` | Load the report and any diff on demand. Reject a missing diff or a diff that doesn’t match the digest of the passing patch. |
 | `prepareReview` | Check the saved patch and destination, then return the plan and its digest. |

@@ -24,11 +24,11 @@ enum Preset: String, Codable, CaseIterable {
         case .expo:
             scope = "Do not upgrade the Expo SDK. Keep React Native and native modules compatible with it."
         case .node:
-            scope = "Respect the supported Node.js versions. Do not run migrations or connect to live services."
+            scope = "Respect the supported Node.js versions."
         case .monorepo:
             scope = """
                 Check the root and every nested package. Include workspace checks and API tests.
-                Do not upgrade the Expo SDK. Do not run migrations or use live databases or services.
+                Do not upgrade the Expo SDK.
                 """
         }
 
@@ -39,7 +39,9 @@ enum Preset: String, Codable, CaseIterable {
             Use the project’s tools to update and test compatible stable versions. Respect runtime and peer constraints.
             Preserve patches, exclusions and release safeguards such as minimum release ages.
             Do not change app versions or build numbers. Do not publish or deploy.
-            Run the available tests and checks. Fix regressions without weakening checks.
+            Run the full test suite, including integration tests. Fix regressions without weakening checks.
+            PostgreSQL tools are available. Only run migrations on temporary test databases created in this container.
+            Never use existing databases or live application services.
             Summarise changes and results. Explain skipped checks and failed lookups.
             List each deferred upgrade with current and latest versions and a reason. Group packages by shared constraint.
             """

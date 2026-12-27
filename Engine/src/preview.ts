@@ -18,7 +18,7 @@ const run = (request: Preview) => {
   const { approval } = request
 
   if (approval) {
-    checkApproval(request.profile, approval)
+    checkApproval(request.profile, approval, request.runMode)
   }
 
   const { sha, archive, user, repositoryID } = snapshot(request.owner, request.repo)

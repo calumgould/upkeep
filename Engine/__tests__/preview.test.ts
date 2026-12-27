@@ -93,11 +93,21 @@ test('automatic PRs require matching account and repository approval outside the
 
   const file = 'approved-pull-requests.json'
   writeFileSync(join(profile, file), JSON.stringify([approval]))
-  assert.throws(() => checkApproval(profile, approval))
+  assert.throws(() => checkApproval(profile, approval, 'pullRequest'))
   writeFileSync(join(folder.path, file), JSON.stringify([approval]))
-  checkApproval(profile, approval)
-  assert.throws(() => checkApproval(profile, { ...approval, ownerID: 8 }))
-  assert.throws(() => checkApproval(profile, { ...approval, repositoryID: 13 }))
+  checkApproval(profile, approval, 'pullRequest')
+  assert.throws(() => checkApproval(profile, { ...approval, ownerID: 8 }, 'pullRequest'))
+  assert.throws(() => checkApproval(profile, { ...approval, repositoryID: 13 }, 'pullRequest'))
+
+  for (const runMode of ['mergePullRequest', 'pushToMain'] as const) {
+    assert(!request.safeParse({ ...run, runMode }).success)
+    assert(request.safeParse({ ...run, runMode, approval }).success)
+    assert.throws(() => checkApproval(profile, approval, runMode))
+  }
+
+  writeFileSync(join(folder.path, 'approved-merges.json'), JSON.stringify([approval]))
+  checkApproval(profile, approval, 'mergePullRequest')
+  assert.throws(() => checkApproval(profile, approval, 'pushToMain'))
 })
 
 test('GitHub names and project IDs have different rules', () => {

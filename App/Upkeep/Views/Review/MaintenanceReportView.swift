@@ -72,12 +72,20 @@ struct MaintenanceReportView: View {
             if report.hasProposedChanges, details != nil { ValidationLabel(report: report) }
 
             if let result = report.delivery {
-                if let message = result.message {
+                if result.state == .pending && model.runningProjects.contains(report.project) {
+                    Text(result.number == nil ? "Publishing…" : "Waiting for GitHub checks and reviews…")
+                        .font(Typography.detail).foregroundStyle(.secondary)
+                } else if let message = result.message {
                     Text(verbatim: message).font(Typography.detail).foregroundStyle(.red)
-                } else if let number = result.number,
-                    let url = URL(string: "https://github.com/\(report.owner)/\(report.repo)/pull/\(number)")
-                {
-                    Link("View on GitHub", destination: url)
+                }
+
+                let repo = "https://github.com/\(report.owner)/\(report.repo)"
+                if let number = result.number, let url = URL(string: "\(repo)/pull/\(number)") {
+                    Link("View PR #\(number) on GitHub", destination: url)
+                }
+
+                if let sha = result.sha, let url = URL(string: "\(repo)/commit/\(sha)") {
+                    Link("View commit \(sha.prefix(8))", destination: url)
                 }
             }
         }
@@ -95,6 +103,7 @@ struct MaintenanceReportView: View {
             let eligible =
                 !dismissed && report.delivery == nil && report.validationStatus == .passed
                 && details?.patchSHA256 != nil
+                && (report.effectiveRunMode == .manualReview || report.effectiveRunMode == .pullRequest)
 
             HStack {
                 if eligible {

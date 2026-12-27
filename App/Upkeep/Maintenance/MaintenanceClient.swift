@@ -137,7 +137,7 @@ struct MaintenanceClient: Sendable {
             try Profile.open(profile.folder).preferences == profile.preferences
         else { throw ServiceError.changed }
 
-        if runMode == .pullRequest {
+        if runMode.publishes {
             guard let approval, approval.owner == owner, approval.repo == target.repo else {
                 throw ServiceError.changed
             }
@@ -262,7 +262,7 @@ struct MaintenanceClient: Sendable {
 
         let result: Result = try await send(request)
         guard result.delivery.valid,
-            !result.delivery.completed || (destination == .local) == (result.delivery.state == .applied)
+            !result.delivery.completed || result.delivery.state == (destination == .local ? .applied : .opened)
         else { throw ServiceError.response }
 
         return result.delivery

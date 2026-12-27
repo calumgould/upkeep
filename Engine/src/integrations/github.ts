@@ -18,9 +18,14 @@ const repository = z.object({
   disabled: z.boolean(),
 })
 
-const api = (endpoint: string, timeout = 120_000, body?: object) => {
+const api = (
+  endpoint: string,
+  timeout = 120_000,
+  body?: object,
+  method = body ? 'POST' : 'GET'
+) => {
   const gh = findTool('gh').path
-  const args = ['api', '--hostname', 'github.com', '--method', body ? 'POST' : 'GET', endpoint]
+  const args = ['api', '--hostname', 'github.com', '--method', method, endpoint]
 
   if (body) {
     args.push('--input', '-')
@@ -42,6 +47,10 @@ const api = (endpoint: string, timeout = 120_000, body?: object) => {
       maxBuffer: endpoint === 'user' ? 1024 * 1024 : 100 * 1024 * 1024,
     })
   } catch {
+    if (endpoint === 'graphql') {
+      throw new PreviewError('Couldn’t verify GitHub checks and reviews. Check the pull request.')
+    }
+
     if (body) {
       throw new PreviewError(
         'GitHub did not confirm the write. Check your network and repository permissions.'
@@ -54,8 +63,8 @@ const api = (endpoint: string, timeout = 120_000, body?: object) => {
   }
 }
 
-export const githubJSON = (endpoint: string, body?: object): unknown =>
-  JSON.parse(api(endpoint, undefined, body).toString('utf8'))
+export const githubJSON = (endpoint: string, body?: object, method?: 'PUT' | 'PATCH'): unknown =>
+  JSON.parse(api(endpoint, undefined, body, method).toString('utf8'))
 
 const json = (endpoint: string, timeout?: number): unknown =>
   JSON.parse(api(endpoint, timeout).toString('utf8'))

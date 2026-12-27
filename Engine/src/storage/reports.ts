@@ -10,15 +10,18 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
+import { isDeepStrictEqual } from 'node:util'
 
 import { z } from 'zod'
 
 import {
+  approvalFiles,
   delivery,
   pullRequestTarget,
   report,
   runMode,
   validation,
+  type Delivery,
   type Preview,
   type Report,
   type Review,
@@ -63,8 +66,16 @@ const reports = (profile: string) => {
 const readProfile = (profile: string) =>
   profileFile.parse(JSON.parse(readReportFile(join(profile, 'Upkeep.json'), 8_388_608).toString()))
 
-export const checkApproval = (profile: string, target: z.infer<typeof pullRequestTarget>) => {
-  const path = join(profile, '..', 'approved-pull-requests.json')
+export const checkApproval = (
+  profile: string,
+  target: z.infer<typeof pullRequestTarget>,
+  mode: Preview['runMode']
+) => {
+  if (mode === 'manualReview' || mode === 'reportOnly') {
+    throw new PreviewError('This run cannot publish automatically.')
+  }
+
+  const path = join(profile, '..', approvalFiles[mode])
 
   try {
     const saved = JSON.parse(readReportFile(path, 1_048_576).toString())
@@ -82,10 +93,10 @@ export const checkApproval = (profile: string, target: z.infer<typeof pullReques
       return
     }
   } catch {
-    throw new PreviewError('Could not read pull request approvals on this Mac.')
+    throw new PreviewError('Could not read publishing approvals on this Mac.')
   }
 
-  throw new PreviewError('Approve automatic pull requests for this repository on this Mac.')
+  throw new PreviewError('Approve this publishing mode for the repository on this Mac.')
 }
 
 export const checkProject = ({ profile, project, repo, preset }: Preview) => {
@@ -241,7 +252,7 @@ export const history = (profile: string, project?: string) => {
 
     if (
       entry.summary === 'Changes proposed' &&
-      !['applied', 'opened'].includes(entry.delivery?.state ?? '')
+      !['applied', 'opened', 'merged', 'pushed'].includes(entry.delivery?.state ?? '')
     ) {
       retained.add(entry.id)
       const failure = failures.get(entry.project)
@@ -314,7 +325,7 @@ export const details = (
   }
 }
 
-export const currentReview = (request: Review) => {
+export const currentReview = (request: Review, automatic?: Preview, reservation?: Delivery) => {
   const { profile, project, repo, owner, id, destination } = request
   const settings = readProfile(profile)
   const selected = settings.projects.find((item) => item.id === project)
@@ -328,8 +339,11 @@ export const currentReview = (request: Review) => {
     !['react', 'expo', 'node', 'monorepo'].includes(selected.preset) ||
     latest?.id !== id ||
     latest.owner !== owner ||
-    latest.delivery ||
+    !isDeepStrictEqual(latest.delivery, reservation) ||
     settings.dismissedReviewIDs?.includes(id) ||
+    (automatic
+      ? latest.runMode !== automatic.runMode
+      : latest.runMode === 'mergePullRequest' || latest.runMode === 'pushToMain') ||
     (latest.runMode === 'pullRequest' && destination !== 'pullRequest')
   ) {
     throw new PreviewError('This review is no longer available. Refresh and check the project.')
@@ -339,7 +353,7 @@ export const currentReview = (request: Review) => {
 
   if (
     !diff ||
-    saved.delivery ||
+    !isDeepStrictEqual(saved.delivery, reservation) ||
     saved.validationStatus !== 'passed' ||
     result?.baseSHA !== request.baseSHA ||
     patchSHA256 !== request.patchSHA256

@@ -1,17 +1,19 @@
 import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 
+import { z } from 'zod'
+
 import { messageFor, PreviewError } from '#src/utils/errors'
 
 export const containerCLI = '/usr/local/bin/container'
-export const image = 'node:26-bookworm'
+export const image = 'upkeep:node26-pg15'
 
 export interface Workspace {
   name: string
   git: (...args: string[]) => string
   diff: () => string
   apply: (patch: string) => void
-  execute: (...args: string[]) => number
+  execute: (...args: string[]) => { status: number; output: string }
 }
 
 // The archive goes over stdin. The container has no host mounts or credentials.
@@ -47,7 +49,7 @@ export const withWorkspace = <T>(
 
       if (args[0] === 'image') {
         throw new PreviewError(
-          `Check Apple Container. Run container system start and container image pull ${image}.`
+          `Start Apple Container and build ${image} using the setup steps in Upkeep’s README.`
         )
       }
 
@@ -102,7 +104,7 @@ export const withWorkspace = <T>(
       '-e',
       'CI=1',
       '-e',
-      'PATH=/home/node/.local/bin:/usr/local/bin:/usr/bin:/bin',
+      'PATH=/home/node/.local/bin:/usr/lib/postgresql/15/bin:/usr/local/bin:/usr/bin:/bin',
       '-e',
       'COREPACK_ENABLE_AUTO_PIN=0',
       '-e',
@@ -208,7 +210,7 @@ export const withWorkspace = <T>(
         }
 
         // Only the guest reports a script exit code. Container and timeout failures throw.
-        const status = run(
+        const reply = run(
           [
             ...exec,
             'setpriv',
@@ -220,7 +222,8 @@ export const withWorkspace = <T>(
             'node',
             '--input-type=module',
             '-e',
-            `import { spawnSync } from 'node:child_process'
+            `import { spawn } from 'node:child_process'
+             import { once } from 'node:events'
              import { lstatSync } from 'node:fs'
              import { homedir } from 'node:os'
 
@@ -230,7 +233,24 @@ export const withWorkspace = <T>(
                console.log('npmrc')
              } else {
                const [command, ...args] = process.argv.slice(1)
-               console.log(spawnSync(command, args, { stdio: 'ignore' }).status)
+               const child = spawn(command, args, { stdio: ['ignore', 'pipe', 'pipe'] })
+               let tail = Buffer.alloc(0)
+               let truncated = false
+               const capture = chunk => {
+                 const output = Buffer.concat([tail, chunk])
+                 truncated ||= output.length > 16384
+                 tail = output.subarray(-16384)
+               }
+               child.stdout.on('data', capture)
+               child.stderr.on('data', capture)
+               try {
+                 const [status] = await once(child, 'close')
+                 const start = truncated ? tail.indexOf(10) + 1 : 0
+                 const output = status === 0 || (truncated && !start) ? '' : tail.toString('utf8', start)
+                 console.log(JSON.stringify({ status, output }))
+               } catch {
+                 console.log(JSON.stringify({ status: null, output: '' }))
+               }
              }`,
             '--',
             ...args,
@@ -239,15 +259,19 @@ export const withWorkspace = <T>(
           true
         ).trim()
 
-        if (status === 'npmrc') {
+        if (reply === 'npmrc') {
           throw new PreviewError('Remove .npmrc from the patch or the commands that create it.')
         }
 
-        if (!/^\d{1,3}$/.test(status)) {
+        const result = z
+          .object({ status: z.int().min(0).max(255), output: z.string() })
+          .safeParse(JSON.parse(reply))
+
+        if (!result.success) {
           throw new PreviewError('The command could not start or stopped unexpectedly.')
         }
 
-        return Number(status)
+        return result.data
       },
     })
   } catch (error) {

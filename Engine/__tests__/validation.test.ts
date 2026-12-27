@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 
 import type { Workspace } from '#src/integrations/container'
-import { validateProposal } from '#src/validation'
+import { validateProposal, validationMarkdown } from '#src/validation'
 
 const sha = 'a'.repeat(40)
 const scripts = { test: 'node --test', 'format:check': 'prettier --check .' }
@@ -36,7 +36,7 @@ const fixture = (
     execute: (...args) => {
       commands.push(args)
 
-      return 0
+      return { status: 0, output: '' }
     },
   }
 
@@ -158,10 +158,10 @@ test('a normal check failure keeps the first reason and runs the remaining check
     const { workspace, validate } = fixture()
     workspace.execute = (_, action, name) => {
       if (action === 'ci') {
-        return 0
+        return { status: 0, output: '' }
       }
 
-      return name === 'format:check' ? 2 : lastStatus
+      return { status: name === 'format:check' ? 2 : lastStatus, output: '' }
     }
 
     const result = validate()
@@ -175,13 +175,47 @@ test('a normal check failure keeps the first reason and runs the remaining check
   }
 })
 
+test('only bounded, redacted output from failed commands reaches the report', () => {
+  const { workspace, validate } = fixture()
+  workspace.execute = (_, action, name) => {
+    if (action === 'ci') {
+      return { status: 0, output: 'Successful install logs' }
+    }
+
+    return {
+      status: 1,
+      output: [
+        'Old output',
+        'More output\n'.repeat(90),
+        'Authorization: Bearer private-value',
+        'DATABASE_URL=postgres://user:private-value@localhost/db',
+        'npm_AuthToken=private-value',
+        'Error: \u001b[31mspawn initdb ENOENT\u001b[0m\u0000\u202e',
+        `Failed ${name}`,
+      ].join('\n'),
+    }
+  }
+
+  const result = validate()
+  const markdown = validationMarkdown(result)
+  assert.equal(result.status, 'failed')
+  assert.match(markdown, /format:check \(exit 1\)/)
+  assert.match(markdown, /test \(exit 1\)/)
+  assert.match(markdown, /spawn initdb ENOENT/)
+  assert.doesNotMatch(
+    markdown,
+    /private-value|Successful install logs|Old output|[\u001b\u0000\u202e]/u
+  )
+})
+
 test('a nonzero install or a failed check that edits tracked files stops validation', () => {
   const install = fixture()
-  install.workspace.execute = () => 1
+  install.workspace.execute = () => ({ status: 1, output: 'Lockfile out of date' })
   const failed = install.validate()
 
   assert.equal(failed.status, 'failed')
   assert.equal(failed.install, 'failed')
+  assert.match(validationMarkdown(failed), /Lockfile out of date/)
   assert(failed.checks.every((check) => check.status === 'skipped'))
 
   const { workspace, validate } = fixture()
@@ -190,7 +224,7 @@ test('a nonzero install or a failed check that edits tracked files stops validat
   workspace.execute = (_, action) => {
     dirty = action === 'run'
 
-    return dirty ? 1 : 0
+    return { status: dirty ? 1 : 0, output: '' }
   }
 
   workspace.git = (...args) => {
@@ -215,7 +249,7 @@ test('a command infrastructure error skips later checks and does not leak comman
       throw new Error('private output')
     }
 
-    return 0
+    return { status: 0, output: '' }
   }
 
   const result = validate()

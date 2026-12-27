@@ -1,3 +1,5 @@
+import { stripVTControlCharacters } from 'node:util'
+
 import { z } from 'zod'
 
 import type { Workspace } from '#src/integrations/container'
@@ -71,6 +73,30 @@ const installs = {
   npm: ['ci'],
   yarn: ['install', '--immutable'],
   pnpm: ['install', '--frozen-lockfile'],
+}
+
+const failureOutput = (output: string) => {
+  const lines = stripVTControlCharacters(output)
+    .replace(/\r\n?/g, '\n')
+    .replace(/[\u0000-\u0008\u000b-\u001f\u007f-\u009f\p{Bidi_Control}]/gu, '')
+    .trim()
+    .split('\n')
+
+  const sensitive =
+    /password|passwd|secret|token|authorization|cookie|api[_-]?key|private key|bearer\s|_auth|credentials|\b[A-Z_]+_URL\s*=|\b(?:gh[pousr]_|github_pat_|sk-|npm_|AKIA)[\w-]{10,}|[\w+-]{40,}/i
+
+  return lines
+    .slice(-50)
+    .map((line) => {
+      if (sensitive.test(line)) {
+        return '[redacted]'
+      }
+
+      return line.replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/gi, '[URL]')
+    })
+    .join('\n')
+    .slice(-3072)
+    .trim()
 }
 
 export const validateProposal = (
@@ -152,7 +178,16 @@ export const validateProposal = (
           ? ['npm']
           : ['corepack', manager === 'yarn' && !packageManager ? 'yarn@4' : manager]
       const run = (args: string[]) => {
-        const status = execute(...command, ...args)
+        const { status, output } = execute(...command, ...args)
+
+        if (status !== 0 && output) {
+          const excerpt = failureOutput(output)
+
+          if (excerpt) {
+            const step = args[0] === 'run' ? args[1] : 'install'
+            result.diagnostics = `${result.diagnostics ?? ''}${step} (exit ${status})\n${excerpt}\n\n`
+          }
+        }
 
         try {
           git('diff', '--quiet', '--no-ext-diff', '--no-textconv', tree, '--')
@@ -206,7 +241,14 @@ export const validateProposal = (
   return result
 }
 
-export const validationMarkdown = ({ status, install, manager, checks, reason }: Validation) => {
+export const validationMarkdown = ({
+  status,
+  install,
+  manager,
+  checks,
+  reason,
+  diagnostics,
+}: Validation) => {
   const title = { passed: 'Passed', failed: 'Failed', notValidated: 'Not validated' }[status]
 
   return [
@@ -215,5 +257,8 @@ export const validationMarkdown = ({ status, install, manager, checks, reason }:
     `- Locked install${manager ? ` (${manager})` : ''}: ${install}`,
     ...checks.map((check) => `- \`${check.name}\`: ${check.status}`),
     ...(reason ? ['', reason] : []),
+    ...(diagnostics
+      ? ['', '### Failed command output (excerpt)', '', diagnostics.trim().replace(/^/gm, '    ')]
+      : []),
   ].join('\n')
 }

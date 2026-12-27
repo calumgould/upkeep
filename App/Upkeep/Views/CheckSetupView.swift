@@ -33,7 +33,7 @@ struct CheckSetupView: View {
                     checks.container ? "Running" : "Run container system start."
                 )
 
-                row("node:26-bookworm", checks.image, imageStatus(checks))
+                row("Node.js and PostgreSQL image", checks.image, imageStatus(checks))
 
                 if let version = checks.piVersion {
                     row("Pi CLI", true, version)
@@ -73,9 +73,11 @@ struct CheckSetupView: View {
     }
 
     private func imageStatus(_ checks: SetupChecks) -> String {
-        if checks.image { return "Available locally" }
+        if checks.image { return "upkeep:node26-pg15 is available locally" }
 
-        return checks.container ? "Run container image pull node:26-bookworm." : "Start Apple Container and retry."
+        return checks.container
+            ? "Build upkeep:node26-pg15 using the setup steps in Upkeep’s README."
+            : "Start Apple Container and retry."
     }
 
     private func row(_ title: String, _ ready: Bool, _ detail: String) -> some View {

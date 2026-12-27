@@ -41,12 +41,26 @@ export const modelID = z
 
 export const thinking = z.enum(['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'])
 
-export const runMode = z.enum(['reportOnly', 'manualReview', 'pullRequest'])
+export const runMode = z.enum([
+  'reportOnly',
+  'manualReview',
+  'pullRequest',
+  'mergePullRequest',
+  'pushToMain',
+])
+
+export const approvalFiles = {
+  pullRequest: 'approved-pull-requests.json',
+  mergePullRequest: 'approved-merges.json',
+  pushToMain: 'approved-pushes.json',
+}
 
 export const runModeTitle = {
   reportOnly: 'Report only',
   manualReview: 'Manual review',
   pullRequest: 'Open Pull Request',
+  mergePullRequest: 'Open and merge PR',
+  pushToMain: 'Push directly to main',
 }
 
 export const pullRequestTarget = z.strictObject({
@@ -66,8 +80,14 @@ const review = {
 }
 
 export const delivery = z.discriminatedUnion('state', [
-  z.object({ state: z.literal('pending'), message: text }),
-  z.object({ state: z.literal('failed'), message: text }),
+  z.object({ state: z.literal('pending'), message: text, number: z.int().positive().optional() }),
+  z.object({ state: z.literal('failed'), message: text, number: z.int().positive().optional() }),
+  z.object({
+    state: z.literal('merged'),
+    number: z.int().positive(),
+    sha: z.string().regex(/^[a-f0-9]{40}$/),
+  }),
+  z.object({ state: z.literal('pushed'), sha: z.string().regex(/^[a-f0-9]{40}$/) }),
   z.object({ state: z.literal('applied') }),
   z.object({ state: z.literal('opened'), number: z.int().positive() }),
 ])
@@ -100,7 +120,7 @@ export const request = z.discriminatedUnion('action', [
       prompt: text.refine((value) => Buffer.byteLength(value) <= 8192),
     })
     .refine(({ runMode, owner, repo, approval }) =>
-      runMode === 'pullRequest'
+      runMode in approvalFiles
         ? approval?.owner === owner && approval.repo === repo
         : approval === undefined
     ),
@@ -121,8 +141,9 @@ export const validation = z
       .max(20)
       .refine((checks) => new Set(checks.map((check) => check.name)).size === checks.length),
     reason: text.max(1024).optional(),
+    diagnostics: text.max(20_480).optional(),
   })
-  .refine(({ status, manager, install, checks, reason }) => {
+  .refine(({ status, manager, install, checks, reason, diagnostics }) => {
     if (status !== 'passed') {
       return Boolean(reason)
     }
@@ -132,7 +153,8 @@ export const validation = z
       install === 'passed' &&
       checks.length > 0 &&
       checks.every((check) => check.status === 'passed') &&
-      !reason
+      !reason &&
+      !diagnostics
     )
   })
 

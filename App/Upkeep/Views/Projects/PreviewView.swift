@@ -42,7 +42,7 @@ struct PreviewView: View {
             RunModePicker(selection: $runMode)
                 .help("Change the mode for this run only.")
 
-            if runMode == .pullRequest, let owner {
+            if runMode.publishes, let owner {
                 if let approvalError {
                     Text(verbatim: approvalError).foregroundStyle(.red)
                     Button("Try Again") { self.approvalError = nil }
@@ -60,7 +60,7 @@ struct PreviewView: View {
                             }
                         }
                 } else {
-                    Text("Upkeep will open a pull request automatically if validation passes. It won’t merge it.")
+                    Text(runMode.publishingNotice)
                         .foregroundStyle(.secondary)
                 }
             }
@@ -99,7 +99,7 @@ struct PreviewView: View {
         } else {
             Button("Start Run") {
                 do {
-                    if runMode == .pullRequest, let repository, try !model.allowsPullRequests(for: repository) {
+                    if runMode.publishes, let repository, try !model.allows(runMode, for: repository) {
                         askingForApproval = true
                     } else {
                         start()
@@ -111,16 +111,20 @@ struct PreviewView: View {
             .buttonStyle(.glassProminent)
             .disabled(
                 owner == nil || pi == nil || !model.canRun(project) || !MaintenancePrompts.validPreview(prompt)
-                    || (runMode == .pullRequest && (repository == nil || approvalError != nil))
+                    || (runMode.publishes && (repository == nil || approvalError != nil))
             )
-            .alert("Allow automatic pull requests?", isPresented: $askingForApproval, presenting: repository) {
+            .alert(
+                "Allow “\(runMode.title)” on this Mac?",
+                isPresented: $askingForApproval,
+                presenting: repository
+            ) {
                 repo in
                 Button("Cancel", role: .cancel) {}
                 Button("Allow and Start Run") {
                     do {
-                        guard runMode == .pullRequest, model.canRun(project), repository == repo else { return }
+                        guard runMode.publishes, model.canRun(project), repository == repo else { return }
 
-                        try model.approvePullRequests(for: repo)
+                        try model.approve(runMode, for: repo)
                         start()
                     } catch {
                         approvalError = error.localizedDescription
@@ -128,7 +132,7 @@ struct PreviewView: View {
                 }
             } message: { repo in
                 Text(
-                    "For \(repo.owner)/\(repo.repo) on this Mac, Open Pull Request runs can publish validated changes, including source repairs, without asking again. This can trigger GitHub workflows. Upkeep won’t merge the pull request."
+                    "\(repo.owner)/\(repo.repo)\n\n\(runMode.publishingNotice)\n\nThis includes source repairs and can trigger GitHub workflows. Future runs in this mode won’t ask again."
                 )
             }
         }
@@ -143,7 +147,7 @@ struct PreviewView: View {
             prompt: prompt,
             pi: pi,
             runMode: runMode,
-            approval: runMode == .pullRequest ? repository : nil
+            approval: runMode.publishes ? repository : nil
         )
         guard run != nil else { return }
 
