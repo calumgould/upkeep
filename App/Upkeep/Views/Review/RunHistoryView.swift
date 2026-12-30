@@ -51,7 +51,9 @@ struct RunHistoryView: View {
             }
         } else {
             let rows = RowList(items: reports) { report in
-                MaintenanceRow(report: report) { path.append(.maintenance(report)) }
+                MaintenanceRow(report: report, stage: model.publishingStage(for: report)) {
+                    path.append(.maintenance(report))
+                }
             }
 
             ViewThatFits(in: .vertical) {
@@ -81,6 +83,7 @@ struct ValidationLabel: View {
 
 struct MaintenanceRow: View {
     let report: ReportSummary
+    var stage: String?
     let select: () -> Void
 
     var body: some View {
@@ -88,7 +91,7 @@ struct MaintenanceRow: View {
             HStack {
                 VStack(alignment: .leading, spacing: Dimens.Spacing.compact) {
                     HStack {
-                        Text(report.title).font(Typography.heading)
+                        Text(stage ?? report.title).font(Typography.heading)
                         Spacer()
                         Text(report.timestamp.formatted(date: .abbreviated, time: .shortened))
                             .foregroundStyle(.secondary)
@@ -112,6 +115,6 @@ struct MaintenanceRow: View {
             .padding(Dimens.Spacing.row)
         }
         .buttonStyle(HoverStyle())
-        .help(report.displaySummary)
+        .help(stage ?? report.displaySummary)
     }
 }

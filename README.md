@@ -19,9 +19,11 @@ Open Upkeep and choose **Settings → Check Setup**. To build the app yourself, 
 
 **Only run checks on repositories you trust.** Project code has network access. Pi can send code, prompts and command output to the model.
 
-Choose **Add Project…** (+). Link a local folder if you have one, select a GitHub repository and check the name and type. New projects use **Report only**. Choose **Manual review** to decide what to apply or select a publishing mode to automate updates.
+Choose **Add Project…** (+). Link a local folder if you have one, select a GitHub repository and check the name and type. New projects inherit **Settings → Default Run Mode**. Choose **Manual review** to decide what to apply or select a publishing mode to automate updates.
 
 Open the project and choose **New Run…**. Check the [run mode](docs/projects.md#run-modes) and prompt, then select **Start Run**.
+
+Set a [default schedule](docs/projects.md#schedules-and-notifications) in **Settings** or choose **Schedule…** on a project. Settings also lets you enable completion notifications and open Upkeep at login.
 
 ## Guides
 

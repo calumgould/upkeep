@@ -1,9 +1,13 @@
 import ServiceManagement
 import SwiftUI
+import UserNotifications
 
 struct SettingsView: View {
     let model: Dashboard
     @Binding var path: [Page]
+    @AppStorage(RunNotifications.key) private var notifications = false
+    @State private var requestingNotifications = false
+    @State private var notificationError: String?
     @State private var status = SMAppService.mainApp.status
     @State private var activationObserver: NotificationCenter.ObservationToken?
     @State private var error: String?
@@ -16,6 +20,10 @@ struct SettingsView: View {
         }
 
         VStack(spacing: 0) {
+            settingsButton(.defaultSchedule, symbol: "calendar")
+            Divider()
+            settingsButton(.defaultRunMode, symbol: "play.circle")
+            Divider()
             settingsButton(.piModels, symbol: "cpu")
             Divider()
             settingsButton(.prompts, symbol: "text.bubble")
@@ -52,6 +60,12 @@ struct SettingsView: View {
             .card()
 
         VStack(alignment: .leading, spacing: Dimens.Spacing.medium) {
+            Toggle("Notify when a run finishes", isOn: Binding(get: { notifications }, set: setNotifications))
+                .toggleStyle(.switch)
+                .disabled(requestingNotifications)
+
+            if let notificationError { Text(notificationError).foregroundStyle(.red) }
+
             Toggle(
                 "Open Upkeep at login",
                 isOn: Binding(
@@ -96,11 +110,37 @@ struct SettingsView: View {
             HStack {
                 Label(page.title, systemImage: symbol).font(Typography.heading)
                 Spacer()
+                if page == .defaultRunMode {
+                    Text(model.defaultRunMode.title).foregroundStyle(.secondary)
+                } else if page == .defaultSchedule {
+                    Text(model.schedules.defaultSchedule.frequency.rawValue.capitalized).foregroundStyle(
+                        .secondary
+                    )
+                }
                 Image(systemName: "chevron.right").foregroundStyle(.tertiary)
             }
             .padding(Dimens.Spacing.medium)
         }
         .buttonStyle(HoverStyle())
+    }
+
+    private func setNotifications(_ enabled: Bool) {
+        notificationError = nil
+        guard enabled else {
+            notifications = false
+            return
+        }
+
+        requestingNotifications = true
+        Task {
+            defer { requestingNotifications = false }
+            do {
+                notifications = try await UNUserNotificationCenter.current().requestAuthorization(options: .alert)
+                if !notifications { notificationError = "Allow Upkeep in System Settings → Notifications." }
+            } catch {
+                notificationError = "Couldn’t enable notifications. Check System Settings → Notifications."
+            }
+        }
     }
 
     private func setLogin(_ enabled: Bool) {

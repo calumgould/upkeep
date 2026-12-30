@@ -82,10 +82,21 @@ struct ReportSummary: Codable, Hashable, Identifiable {
         if hasProposedChanges { return displaySummary }
 
         return switch (outcome, summary) {
+        case (.blocked, "Run skipped"): "Run skipped"
         case (.blocked, _): runMode == nil ? "Preview failed" : "Run failed"
         case (.preview, "No changes found"), (.preview, "No changes made"): "No changes made"
         default: outcome.title
         }
+    }
+
+    var notificationSummary: String {
+        if let delivery { return delivery.title }
+        if outcome == .blocked { return title }
+        if !hasProposedChanges { return "No changes made" }
+        if validationStatus == .failed { return "Validation failed" }
+        if validationStatus != .passed { return "Changes not validated" }
+
+        return effectiveRunMode == .reportOnly ? "Validated diff saved" : "Changes ready for review"
     }
 
     var timestamp: Date { Date(timeIntervalSince1970: Double(date) / 1000) }

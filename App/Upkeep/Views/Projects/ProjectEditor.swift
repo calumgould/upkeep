@@ -37,6 +37,7 @@ struct ProjectEditor: View {
     @State private var choosingFolder = false
     @State private var choosingLogo = false
     @State private var confirmingRemoval = false
+    @State private var saving = false
     @Environment(\.dismissWindow) private var dismiss
 
     var body: some View {
@@ -122,6 +123,15 @@ struct ProjectEditor: View {
                 }
             }
 
+            if model.schedules.defaultSchedule.frequency != .manual, model.schedules.usesDefault(project.id),
+                project.repository != nil, let preset = project.preset, preset != .local
+            {
+                Text(
+                    "App schedule: \(model.schedules.defaultSchedule.frequency.rawValue.capitalized) · \(model.runMode(for: project).title)"
+                )
+                .font(Typography.detail).foregroundStyle(.secondary)
+            }
+
             if let error { Text(error).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
 
             Divider()
@@ -133,14 +143,27 @@ struct ProjectEditor: View {
 
                 Spacer()
                 Button("Cancel", role: .cancel) { dismiss() }.keyboardShortcut(.cancelAction)
-                Button(adding ? "Add Project" : "Save") { commit { try model.save(project) } }
-                    .keyboardShortcut(.defaultAction)
-                    .disabled(
-                        folderToDetect != nil || logoFolder != nil || !project.hasSource
-                            || project.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                    )
+                if saving { ActivityIndicator("Checking repository") }
+                Button(adding ? "Add Project" : "Save") {
+                    saving = true
+                    Task {
+                        defer { saving = false }
+                        do {
+                            try await model.saveEditedProject(project)
+                            dismiss()
+                        } catch {
+                            self.error = error.localizedDescription
+                        }
+                    }
+                }
+                .keyboardShortcut(.defaultAction)
+                .disabled(
+                    folderToDetect != nil || logoFolder != nil || !project.hasSource
+                        || project.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+                )
             }
         }
+        .disabled(saving)
         .padding(Dimens.Spacing.extraLarge)
         .frame(width: Dimens.Layout.editorWidth)
         .navigationTitle(adding ? "Add Project" : "Edit Project")

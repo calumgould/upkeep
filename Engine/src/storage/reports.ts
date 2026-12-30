@@ -31,6 +31,7 @@ import { PreviewError } from '#src/utils/errors'
 
 const profileFile = z.object({
   format: z.literal('Upkeep-1'),
+  defaultRunMode: runMode.nullish(),
   dismissedReviewIDs: z.array(z.string()).nullish(),
   projects: z.array(
     z.object({
@@ -99,7 +100,14 @@ export const checkApproval = (
   throw new PreviewError('Approve this publishing mode for the repository on this Mac.')
 }
 
-export const checkProject = ({ profile, project, repo, preset }: Preview) => {
+export const checkProject = ({
+  profile,
+  project,
+  repo,
+  preset,
+  scheduledTarget,
+  runMode,
+}: Preview) => {
   const folder = reports(profile)
 
   try {
@@ -108,9 +116,14 @@ export const checkProject = ({ profile, project, repo, preset }: Preview) => {
     throw new PreviewError('Upkeep needs write access to the reports folder.')
   }
 
-  const selected = readProfile(profile).projects.find((item) => item.id === project)
+  const { projects, defaultRunMode } = readProfile(profile)
+  const selected = projects.find((item) => item.id === project)
 
-  if (selected?.repository !== repo || selected.preset !== preset) {
+  if (
+    selected?.repository !== repo ||
+    selected.preset !== preset ||
+    (scheduledTarget && (selected.runMode ?? defaultRunMode ?? 'manualReview') !== runMode)
+  ) {
     throw new PreviewError('The project changed. Open it again before starting a run.')
   }
 }
@@ -187,7 +200,7 @@ const summary = (root: string, id: string) => {
   }
 }
 
-export const history = (profile: string, project?: string) => {
+const allReports = (profile: string, project?: string) => {
   const root = reports(profile)
 
   const entries: Report[] = []
@@ -209,7 +222,28 @@ export const history = (profile: string, project?: string) => {
     }
   }
 
-  entries.sort((a, b) => b.date - a.date)
+  return entries.sort((a, b) => b.date - a.date)
+}
+
+export const unresolvedWrite = ({ profile, owner, repo }: Preview) => {
+  const { dismissedReviewIDs } = readProfile(profile)
+
+  return allReports(profile).some((entry) => {
+    if (entry.owner !== owner || entry.repo !== repo || dismissedReviewIDs?.includes(entry.id)) {
+      return false
+    }
+
+    const result = entry.delivery
+
+    return (
+      result?.state === 'pending' ||
+      (result?.state === 'failed' && !result.number && !result.beforeWrite)
+    )
+  })
+}
+
+export const history = (profile: string, project?: string) => {
+  const entries = allReports(profile, project)
 
   if (entries.length <= 50) {
     return entries

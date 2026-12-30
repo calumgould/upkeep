@@ -13,7 +13,7 @@ struct DashboardView: View {
                 .disabled(!model.canStart)
         }
 
-        if let issue = model.statusIssue {
+        if let issue = model.schedules.issue ?? model.statusIssue {
             Label(issue, systemImage: "exclamationmark.triangle")
                 .font(Typography.detail).fixedSize(horizontal: false, vertical: true)
         } else if let report = model.latestReviewRun, !report.hasProposedChanges {

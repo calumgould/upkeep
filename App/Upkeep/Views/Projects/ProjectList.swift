@@ -14,7 +14,7 @@ struct ProjectList: View {
             let running = model.runningProjects.contains(project.id)
             let summary: String =
                 if running {
-                    "Running…"
+                    latest.flatMap { model.publishingStage(for: $0) } ?? "Running…"
                 } else if model.runErrors[project.id] != nil {
                     "Run failed"
                 } else {

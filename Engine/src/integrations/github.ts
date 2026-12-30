@@ -136,6 +136,29 @@ export const repositories = (read = json) => {
   }
 }
 
+export const openUpkeepPR = (owner: string, repo: string, repositoryID: number, read = json) => {
+  const pull = z.object({
+    number: z.int().positive(),
+    head: z.object({ ref: z.string(), repo: z.object({ id: z.int() }).nullable() }),
+  })
+
+  for (let page = 1; page <= 20; page++) {
+    const pulls = z
+      .array(pull)
+      .max(100)
+      .parse(read(`repos/${owner}/${repo}/pulls?state=open&per_page=100&page=${page}`))
+    const existing = pulls.find(
+      ({ head }) => head.repo?.id === repositoryID && head.ref.startsWith('upkeep/dependencies-')
+    )
+
+    if (existing || pulls.length < 100) {
+      return existing?.number
+    }
+  }
+
+  throw new PreviewError('Could not check all open pull requests.')
+}
+
 export const mainBranch = (owner: string, repo: string) => {
   const user = checkOwner({ login: owner })
 

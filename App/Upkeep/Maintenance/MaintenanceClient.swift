@@ -39,6 +39,7 @@ struct MaintenanceClient: Sendable {
         var preset: Preset?
         var runMode: RunMode?
         var approval: PullRequestTarget?
+        var scheduledTarget: PullRequestTarget?
         var owner: String?
         var prompt: String?
         var provider: String?
@@ -128,7 +129,8 @@ struct MaintenanceClient: Sendable {
         prompt: String,
         pi: PiSelection,
         runMode: RunMode,
-        approval: PullRequestTarget? = nil
+        approval: PullRequestTarget? = nil,
+        scheduledTarget: PullRequestTarget? = nil
     ) async throws -> ReportSummary {
         struct Preview: Decodable { let report: ReportSummary }
 
@@ -153,6 +155,7 @@ struct MaintenanceClient: Sendable {
             preset: target.preset,
             runMode: runMode,
             approval: approval,
+            scheduledTarget: scheduledTarget,
             owner: owner,
             prompt: prompt,
             provider: pi.model.provider,

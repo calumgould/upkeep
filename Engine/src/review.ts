@@ -4,7 +4,7 @@ import { join } from 'node:path'
 
 import { applyToCheckout, checkCheckout } from '#src/integrations/checkout'
 import { withWorkspace } from '#src/integrations/container'
-import { snapshot } from '#src/integrations/github'
+import { openUpkeepPR, snapshot } from '#src/integrations/github'
 import { squashMerge } from '#src/integrations/publish'
 import {
   changedFiles,
@@ -13,12 +13,40 @@ import {
   openPullRequest,
   pullRequestFiles,
 } from '#src/integrations/pullRequest'
-import { checkApproval, checkProject, currentReview, readReportFile } from '#src/storage/reports'
+import {
+  checkApproval,
+  checkProject,
+  currentReview,
+  readReportFile,
+  unresolvedWrite,
+} from '#src/storage/reports'
 import type { Delivery, Preview, Report, Review, Validation } from '#src/types/preview'
 import { plan, type Change, type Plan } from '#src/types/review'
 import { messageFor, PreviewError } from '#src/utils/errors'
 
 import { validateProposal } from './validation.ts'
+
+export class ScheduledSkip extends PreviewError {}
+
+export const checkScheduledPublishing = (run: Preview) => {
+  if (!run.scheduledTarget || !run.approval) {
+    return
+  }
+
+  if (unresolvedWrite(run)) {
+    throw new ScheduledSkip(
+      'Check the previous action in History. Confirm the outcome before dismissing the review.'
+    )
+  }
+
+  const number = openUpkeepPR(run.owner, run.repo, run.scheduledTarget.repositoryID)
+
+  if (number) {
+    throw new ScheduledSkip(
+      `Upkeep pull request #${number} is still open. Merge or close it before the next run.`
+    )
+  }
+}
 
 const writeRecord = (path: string, data: string) => {
   const temporary = `${path}.${randomBytes(16).toString('hex')}`
@@ -149,8 +177,11 @@ const deliver = async (
     }
   }
 
-  verifyTarget()
+  if (automatic) {
+    checkScheduledPublishing(automatic)
+  }
 
+  verifyTarget()
   checkLocal(prepared, diff)
   const path = join(folder, 'delivery.json')
   let advice = files
@@ -246,7 +277,7 @@ export const publishValidated = async (
   try {
     return { ...report, ...(await deliver(request, prepared, folder, diff, run)) }
   } catch (error) {
-    const delivery: Delivery = { state: 'failed', message: messageFor(error) }
+    const delivery: Delivery = { state: 'failed', message: messageFor(error), beforeWrite: true }
     writeFileSync(join(folder, 'delivery.json'), JSON.stringify(delivery), {
       mode: 0o600,
       flag: 'wx',

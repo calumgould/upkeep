@@ -10,7 +10,13 @@
 8. Upkeep runs `npm ci`, Yarn 4 `install --immutable` or pnpm `install --frozen-lockfile`, then each detected script. A nonzero script exit fails validation, but Upkeep continues with the remaining checks. A failed install, tracked edit, timeout or container error stops the run. Before each command, Upkeep also rejects `.npmrc` files or links in the project root or container user’s home folder.
 9. Upkeep keeps the [report and diff](projects.md#review-a-run) even if validation fails. `report.json` records the base commit, install and check results. For a pass, it also records the SHA-256 digest of the patch. `report.md` shows the results separately from Pi’s summary.
 
-All modes use the same workspace and validation steps. Upkeep records the mode in `report.json` and `report.md`, including error reports. Projects and reports without a `runMode` use **Manual review**. Upkeep doesn’t rewrite them when it reads them.
+All modes use the same workspace and validation steps. Upkeep records the mode in `report.json` and `report.md`, including error reports. A project’s `runMode` overrides `defaultRunMode` in `Upkeep.json`. If neither is set, Upkeep uses **Manual review**. Reports without a mode keep **Manual review** regardless of the current default.
+
+## Scheduled runs
+
+The Mac app stores the default schedule, project overrides and each scheduled project’s GitHub identity, last attempt and retry state in `schedules.json` beside the profile folder. It records the attempt before checking setup. Overlapping wake and timer events can’t start the same occurrence twice. Scheduled and manual runs share two slots.
+
+For scheduled runs, the app includes `scheduledTarget` in the `preview` request. The engine checks the saved mode, GitHub account and repository IDs before starting Pi. For PR modes, it checks open PRs and unresolved actions before Pi and again before publishing. A skipped run leaves previous proposals intact. See [Schedules and notifications](projects.md#schedules-and-notifications).
 
 ## Applying and publishing changes
 

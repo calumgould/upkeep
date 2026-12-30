@@ -13,7 +13,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 
 import { piSummary } from '#src/agents/pi'
-import { eligible, repositories } from '#src/integrations/github'
+import { eligible, openUpkeepPR, repositories } from '#src/integrations/github'
 import {
   checkApproval,
   checkProject,
@@ -21,6 +21,7 @@ import {
   details,
   history,
   saveReport,
+  unresolvedWrite,
 } from '#src/storage/reports'
 import { request, validation, type Preview, type Validation } from '#src/types/preview'
 
@@ -106,6 +107,67 @@ test('automatic PRs require matching account and repository approval outside the
 
   writeFileSync(join(folder.path, 'approved-merges.json'), JSON.stringify([approval]))
   checkApproval(profile, approval, 'mergePullRequest')
+})
+
+test('scheduled runs use the project override before the profile default and reject stale modes', () => {
+  using folder = mkdtempDisposableSync(join(realpathSync(tmpdir()), 'upkeep-test-'))
+  const profile = folder.path
+  mkdirSync(join(profile, 'reports'))
+  const { project, repo, owner, preset } = preview
+  const target = { owner, repo, ownerID: 7, repositoryID: 12 }
+  const scheduled = { ...preview, profile, scheduledTarget: target }
+  const merge = { ...scheduled, runMode: 'mergePullRequest' as const, approval: target }
+  const file = join(profile, 'Upkeep.json')
+  const saved = { id: project, repository: repo, preset }
+  const settings = { format: 'Upkeep-1', projects: [saved] }
+  writeFileSync(file, JSON.stringify(settings))
+  checkProject(scheduled)
+  assert.throws(() => checkProject(merge))
+
+  const defaults = { ...settings, defaultRunMode: 'mergePullRequest' }
+  writeFileSync(file, JSON.stringify(defaults))
+  checkProject(merge)
+  assert.throws(() => checkProject(scheduled))
+
+  writeFileSync(
+    file,
+    JSON.stringify({ ...defaults, projects: [{ ...saved, runMode: 'manualReview' }] })
+  )
+  checkProject(scheduled)
+  assert.throws(() => checkProject(merge))
+  checkProject({ ...preview, profile, runMode: 'reportOnly' })
+})
+
+test('scheduled runs cannot change the approved repository or account', () => {
+  const approval = { owner: preview.owner, repo: preview.repo, ownerID: 7, repositoryID: 12 }
+  const run = { ...preview, runMode: 'mergePullRequest', approval }
+
+  assert(request.safeParse({ ...run, scheduledTarget: approval }).success)
+
+  for (const change of [
+    { owner: 'other' },
+    { repo: 'other' },
+    { ownerID: 9 },
+    { repositoryID: 14 },
+  ]) {
+    assert(!request.safeParse({ ...run, scheduledTarget: { ...approval, ...change } }).success)
+  }
+})
+
+test('open Upkeep PRs are found across pages without confusing forks or other branches', () => {
+  const pull = (id: number, ref: string) => ({ number: id, head: { ref, repo: { id } } })
+  const ref = 'upkeep/dependencies-1234'
+  const ignored = [pull(99, ref), pull(12, 'feature/example')]
+
+  assert.equal(
+    openUpkeepPR('example', 'app', 12, () => ignored),
+    undefined
+  )
+  const found = openUpkeepPR('example', 'app', 12, (path) =>
+    path.endsWith('page=1') ? Array(100).fill(ignored[0]) : [pull(12, ref)]
+  )
+
+  assert.equal(found, 12)
 })
 
 test('GitHub names and project IDs have different rules', () => {
@@ -386,6 +448,19 @@ test('only current, undismissed reviews can be delivered to their allowed destin
   writeFileSync(delivery, '{')
   assert.equal(details(profile, id).report.delivery?.state, 'pending')
   assert.throws(() => currentReview(review))
+  assert(unresolvedWrite({ ...preview, profile }))
+  assert(!unresolvedWrite({ ...preview, profile, repo: 'different' }))
+
+  const failed = { state: 'failed', message: 'Check GitHub.' }
+  writeFileSync(delivery, JSON.stringify({ ...failed, beforeWrite: true }))
+  assert(!unresolvedWrite({ ...preview, profile }))
+  writeFileSync(delivery, JSON.stringify(failed))
+  assert(unresolvedWrite({ ...preview, profile }))
+  writeFileSync(
+    settings,
+    JSON.stringify({ format: 'Upkeep-1', projects, dismissedReviewIDs: [id] })
+  )
+  assert(!unresolvedWrite({ ...preview, profile }))
 })
 
 test('reports stay in the selected profile and old proposals have no approval controls', (t) => {

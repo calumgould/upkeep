@@ -50,7 +50,7 @@ func temporaryFolder() throws -> URL {
     #expect(Dashboard(root: support).projects == [project])
 }
 
-@MainActor @Test func newProjectsDefaultToReportOnlyAndOlderProjectsKeepManualReview() throws {
+@MainActor @Test func inheritedRunModesRespectProjectOverridesAndOlderProfiles() throws {
     let root = try temporaryFolder()
     defer { try? FileManager.default.removeItem(at: root) }
     let profile = try Profile.create(at: root.appending(path: "Profile"))
@@ -62,18 +62,26 @@ func temporaryFolder() throws -> URL {
 
     let model = Dashboard(root: root)
     let older = try #require(model.projects.first)
-    #expect(older.runMode == nil && older.defaultRunMode == .manualReview)
+    #expect(older.runMode == nil && model.runMode(for: older) == .manualReview)
     #expect(try Data(contentsOf: file) == original)
 
     var project = Project(name: "New", preset: .node, repository: "new")
     try model.save(project)
     let reopened = Dashboard(root: root)
-    #expect(reopened.projects.first?.runMode == nil)
-    #expect(reopened.projects.last?.runMode == .reportOnly)
+    #expect(reopened.projects.allSatisfy { $0.runMode == nil })
+    #expect(reopened.runMode(for: project) == .manualReview)
 
-    project.defaultRunMode = .manualReview
+    project.runMode = .reportOnly
     try reopened.save(project)
-    #expect(Dashboard(root: root).projects.last?.runMode == .manualReview)
+    try reopened.saveDefaultRunMode(.mergePullRequest)
+    let changed = Dashboard(root: root)
+    #expect(changed.runMode(for: older) == .mergePullRequest)
+    #expect(changed.runMode(for: try #require(changed.projects.last)) == .reportOnly)
+
+    project.runMode = nil
+    try changed.save(project)
+    let restored = Dashboard(root: root)
+    #expect(restored.runMode(for: try #require(restored.projects.last)) == .mergePullRequest)
 }
 
 @MainActor @Test func legacySelectionAndOtherProfilesStayUntouched() throws {

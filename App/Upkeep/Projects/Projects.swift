@@ -40,12 +40,7 @@ struct Project: Identifiable, Hashable, Codable {
     var preset: Preset?
     var repository: String?
     var notes: String?
-    var runMode: RunMode? = .reportOnly
-
-    var defaultRunMode: RunMode {
-        get { runMode ?? .manualReview }
-        set { runMode = newValue }
-    }
+    var runMode: RunMode?
 
     var hasSource: Bool {
         if path != nil { return true }
@@ -115,6 +110,7 @@ enum ProjectError: String, LocalizedError {
 struct Preferences: Codable, Equatable {
     var format = "Upkeep-1"
     var projects: [Project] = []
+    var defaultRunMode: RunMode? = .reportOnly
     var editor: Editor?
     var prompts: MaintenancePrompts?
     var piModel: PiModel?

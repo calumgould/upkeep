@@ -35,15 +35,36 @@ struct ProjectReview: View {
         }
 
         if model.runningProjects.contains(project.id) {
-            HStack {
-                ActivityIndicator("Running").accessibilityHidden(true)
-                Text("Running…")
+            if let report = model.latest(for: project), let stage = model.publishingStage(for: report) {
+                MaintenanceRow(report: report, stage: stage) { path.append(.maintenance(report)) }
+            } else {
+                HStack {
+                    ActivityIndicator("Running").accessibilityHidden(true)
+                    Text("Running…")
+                }
+                .frame(minHeight: Dimens.Control.minimumHeight)
             }
-            .frame(minHeight: Dimens.Control.minimumHeight)
         } else if model.target(for: project) != nil {
-            Button("New Run…") { path.append(.preview(project)) }
-                .buttonStyle(.glassProminent)
-                .disabled(!model.canRun(project))
+            HStack {
+                Button("New Run…") { path.append(.preview(project)) }
+                    .buttonStyle(.glassProminent)
+                    .disabled(!model.canRun(project))
+
+                Button("Schedule…", systemImage: "calendar") { path.append(.schedule(project)) }
+                    .disabled(!model.canStart)
+            }
+
+            if let entry = model.schedules.entries[project.id], let next = entry.next {
+                let mode = model.runMode(for: project)
+                if model.needsApproval(mode, for: project) {
+                    Text("Approve \(mode.title) in New Run to enable scheduled runs.")
+                        .font(Typography.detail).foregroundStyle(.secondary)
+                } else {
+                    let label = entry.retryAt == nil ? "Next run" : "Retry"
+                    Text("\(label): \(next.formatted(date: .abbreviated, time: .shortened)) · \(mode.title)")
+                        .font(Typography.detail).foregroundStyle(.secondary)
+                }
+            }
 
             if model.runLimitReached {
                 Text("Two projects are running. Wait for one to finish.")

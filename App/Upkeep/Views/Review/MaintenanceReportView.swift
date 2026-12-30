@@ -68,14 +68,13 @@ struct MaintenanceReportView: View {
             if report.isReviewRun, report.runMode == nil {
                 Text(report.effectiveRunMode.title).font(Typography.detail).foregroundStyle(.secondary)
             }
-            Text(verbatim: report.displaySummary).lineLimit(4).help(report.displaySummary)
+            let stage = model.publishingStage(for: report)
+            let summary = stage ?? report.displaySummary
+            Text(verbatim: summary).lineLimit(4).help(summary)
             if report.hasProposedChanges, details != nil { ValidationLabel(report: report) }
 
             if let result = report.delivery {
-                if result.state == .pending && model.runningProjects.contains(report.project) {
-                    Text(result.number == nil ? "Publishing…" : "Waiting for GitHub checks and reviews…")
-                        .font(Typography.detail).foregroundStyle(.secondary)
-                } else if let message = result.message {
+                if stage == nil, let message = result.message {
                     Text(verbatim: message).font(Typography.detail).foregroundStyle(.red)
                 }
 

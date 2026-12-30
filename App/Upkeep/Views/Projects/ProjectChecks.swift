@@ -105,7 +105,12 @@ struct ProjectChecks: View {
             }
 
             if let preset = project.preset, Preset.previewable.contains(preset) {
-                RunModePicker(selection: $project.defaultRunMode)
+                Picker("Run mode", selection: $project.runMode) {
+                    Text("App default · \(model.defaultRunMode.title)").tag(RunMode?.none)
+                    Divider()
+                    ForEach(RunMode.allCases, id: \.self) { Text($0.title).tag(Optional($0)) }
+                }
+                .pickerStyle(.menu)
             }
 
             if !project.hasSource && project.repository != nil {

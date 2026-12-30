@@ -150,7 +150,7 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
         await model.startRun(project, owner: "example", prompt: prompt, pi: pi, runMode: .manualReview)?.value
     )
     #expect(result.runMode == .manualReview)
-    #expect(model.projects.first?.defaultRunMode == .reportOnly)
+    #expect(model.runMode(for: project) == .reportOnly && model.projects.first?.runMode == nil)
     #expect(model.latest(for: project) == result)
     #expect(try Profile.open(profile.folder).preferences == profile.preferences)
     let loaded = try await model.service.details(profile, report: result)
@@ -206,7 +206,7 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     let task = try #require(run(reopened))
     let completed = await task.value
     #expect(completed == opened && reopened.changesToReview.isEmpty)
-    #expect(reopened.projects.first?.defaultRunMode == .reportOnly)
+    #expect(reopened.runMode(for: project) == .reportOnly && reopened.projects.first?.runMode == nil)
     let bytes = try #require(await fixture.requests.first)
     let input = try JSONSerialization.jsonObject(with: bytes) as? [String: Any]
     #expect((input?["approval"] as? [String: Any])?["repositoryID"] as? Int == 12)
@@ -255,7 +255,7 @@ private func runFixture(_ script: String, input: Data = Data()) async throws -> 
     await #expect(throws: ServiceError.response) { try await run(mode: .reportOnly) }
 
     var changed = project
-    changed.defaultRunMode = .manualReview
+    changed.runMode = .manualReview
     _ = try profile.saving(Preferences(projects: [changed]))
     await #expect(throws: ServiceError.changed) { try await run() }
     #expect(await fixture.requests.count == 2)
@@ -420,6 +420,47 @@ private func history(_ reports: ReportSummary...) throws -> String {
     await model.refresh()
     #expect(model.changesToReview == [proposal] && model.mark == .issue)
     #expect(model.latestReviewRun == proposal && model.status == "Run failed · app")
+}
+
+@MainActor @Test func activePublishingNeedsNoReviewButAnInterruptedWriteStillDoes() async throws {
+    let root = try temporaryFolder()
+    defer { try? FileManager.default.removeItem(at: root) }
+    let model = Dashboard(root: root, service: MaintenanceClient(exchange: Fixture(["{}"]).exchange))
+    try model.save(project)
+    let target = PullRequestTarget(owner: "example", repo: "app", ownerID: 7, repositoryID: 12)
+    try model.approve(.mergePullRequest, for: target)
+    var older = result(1, runMode: .mergePullRequest)
+    older.validationStatus = .passed
+    older.delivery = Delivery(state: .pending, number: 1, message: "Check GitHub.")
+    model.record(older)
+
+    let run = try #require(
+        model.startRun(
+            project,
+            owner: "example",
+            prompt: "Check",
+            pi: pi,
+            runMode: .mergePullRequest,
+            approval: target
+        )
+    )
+    #expect(model.changesToReview == [older] && model.publishingStage(for: older) == nil)
+
+    var current = result(Int64(Date.now.timeIntervalSince1970 * 1000) + 1, runMode: .mergePullRequest)
+    current.validationStatus = .passed
+    model.record(current)
+    #expect(model.currentProposals.isEmpty && model.needsPublishingRefresh)
+    #expect(model.publishingStage(for: current) == "Publishing…")
+
+    current.delivery = Delivery(state: .pending, number: 2, message: "Check GitHub.")
+    model.record(current)
+    #expect(model.publishingStage(for: current) == "Waiting for GitHub…")
+    #expect(model.currentProposals.isEmpty && !model.needsPublishingRefresh)
+    model.setReviewDismissed(true, for: current)
+    #expect(!model.isDismissed(current))
+
+    _ = await run.value
+    #expect(model.publishingStage(for: current) == nil && model.changesToReview == [current])
 }
 
 @MainActor @Test func completingAPullRequestDoesNotRestoreAnOlderManualProposal() throws {

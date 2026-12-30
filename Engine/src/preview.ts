@@ -9,7 +9,7 @@ import { runModeTitle, type Preview } from '#src/types/preview'
 import type { Change } from '#src/types/review'
 import { messageFor, PreviewError } from '#src/utils/errors'
 
-import { publishValidated } from './review.ts'
+import { checkScheduledPublishing, publishValidated, ScheduledSkip } from './review.ts'
 import { validateProposal, validationMarkdown } from './validation.ts'
 
 const run = (request: Preview) => {
@@ -23,9 +23,13 @@ const run = (request: Preview) => {
 
   const { sha, archive, user, repositoryID } = snapshot(request.owner, request.repo)
 
-  if (approval && (approval.ownerID !== user.id || approval.repositoryID !== repositoryID)) {
+  const expected = request.scheduledTarget ?? approval
+
+  if (expected && (expected.ownerID !== user.id || expected.repositoryID !== repositoryID)) {
     throw new PreviewError('The GitHub account or repository changed. Start a new run.')
   }
+
+  checkScheduledPublishing(request)
 
   const { response, diff } = previewInContainer(scratch.path, archive, (name) =>
     runPi(request, scratch.path, name)
@@ -80,9 +84,10 @@ const preview = (request: Preview) => {
 
     report = saveReport(request, 'preview', title, markdown, diff, validation)
   } catch (error) {
-    const markdown = `${heading}\n\n${metadata()}\n\n## Run failed\n\n${messageFor(error)}\n`
+    const title = error instanceof ScheduledSkip ? 'Run skipped' : 'Run failed'
+    const markdown = `${heading}\n\n${metadata()}\n\n## ${title}\n\n${messageFor(error)}\n`
 
-    return saveReport(request, 'blocked', 'Run failed', markdown)
+    return saveReport(request, 'blocked', title, markdown)
   }
 
   return publishValidated(request, report, result)

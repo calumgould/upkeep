@@ -1,4 +1,5 @@
 import SwiftUI
+import UserNotifications
 
 final class StatusPanel: NSPanel {
     private weak var anchor: NSView?
@@ -101,11 +102,15 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
 
     @ObservationIgnored private var panel: StatusPanel?
     @ObservationIgnored private var mouseMonitor: Any?
+    @ObservationIgnored private var progressTimer: Timer?
     @ObservationIgnored private lazy var item = NSStatusBar.system.statusItem(
         withLength: NSStatusItem.variableLength
     )
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        UNUserNotificationCenter.current().delegate = self
+        model.notify = RunNotifications.send
+
         let button = item.button
         button?.target = self
         button?.action = #selector(click)
@@ -114,6 +119,25 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let navigation = Binding(get: { self.path }, set: navigate)
         panel = StatusPanel(content: Panel(model: model, path: navigation, close: closePanel))
         panel?.delegate = self
+
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(checkSchedules),
+            name: NSWorkspace.didWakeNotification,
+            object: nil
+        )
+        Timer.scheduledTimer(
+            timeInterval: 60,
+            target: self,
+            selector: #selector(checkSchedules),
+            userInfo: nil,
+            repeats: true
+        )
+        model.checkSchedules()
+    }
+
+    @objc private func checkSchedules(_ sender: Any) {
+        model.checkSchedules()
     }
 
     func applicationDidChangeScreenParameters(_ notification: Notification) {
@@ -200,11 +224,32 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
             }
         }
 
+        if progressTimer == nil {
+            progressTimer = Timer.scheduledTimer(
+                timeInterval: 5,
+                target: self,
+                selector: #selector(refreshPublishing),
+                userInfo: nil,
+                repeats: true
+            )
+        }
+
         if model.canStart { Task { await model.refresh() } }
+    }
+
+    @objc private func refreshPublishing(_ timer: Timer) {
+        guard panel?.isVisible == true, model.canStart, !model.refreshing, model.needsPublishingRefresh else {
+            return
+        }
+
+        Task { await model.refresh() }
     }
 
     func closePanel() {
         guard !model.reviewing else { return }
+
+        progressTimer?.invalidate()
+        progressTimer = nil
 
         if let mouseMonitor {
             NSEvent.removeMonitor(mouseMonitor)

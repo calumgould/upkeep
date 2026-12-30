@@ -73,7 +73,12 @@ const review = {
 
 export const delivery = z.discriminatedUnion('state', [
   z.object({ state: z.literal('pending'), message: text, number: z.int().positive().optional() }),
-  z.object({ state: z.literal('failed'), message: text, number: z.int().positive().optional() }),
+  z.object({
+    state: z.literal('failed'),
+    message: text,
+    number: z.int().positive().optional(),
+    beforeWrite: z.literal(true).optional(),
+  }),
   z.object({
     state: z.literal('merged'),
     number: z.int().positive(),
@@ -107,14 +112,27 @@ export const request = z.discriminatedUnion('action', [
       thinking,
       runMode,
       approval: pullRequestTarget.optional(),
+      scheduledTarget: pullRequestTarget.optional(),
       preset: z.enum(['react', 'expo', 'node', 'monorepo']),
       prompt: text.refine((value) => Buffer.byteLength(value) <= 8192),
     })
-    .refine(({ runMode, owner, repo, approval }) =>
-      runMode in approvalFiles
-        ? approval?.owner === owner && approval.repo === repo
-        : approval === undefined
-    ),
+    .refine(({ runMode, owner, repo, approval, scheduledTarget }) => {
+      if (scheduledTarget && (scheduledTarget.owner !== owner || scheduledTarget.repo !== repo)) {
+        return false
+      }
+
+      if (!(runMode in approvalFiles)) {
+        return approval === undefined
+      }
+
+      return (
+        approval?.owner === owner &&
+        approval.repo === repo &&
+        (!scheduledTarget ||
+          (approval.ownerID === scheduledTarget.ownerID &&
+            approval.repositoryID === scheduledTarget.repositoryID))
+      )
+    }),
 ])
 
 const scriptName = z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9:._-]{0,63}$/)

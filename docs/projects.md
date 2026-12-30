@@ -34,7 +34,9 @@ Upkeep skips links, hidden folders and common dependency and build folders. It c
 
 ## Run modes
 
-Choose **Run mode** below **Project type** when you add or edit a project. This setting is hidden for **Local only**. New projects start in **Report only**. Projects without a saved mode keep **Manual review**.
+Choose **Settings → Default Run Mode** for manual and scheduled runs. New profiles start with **Report only**. Changing the default doesn’t change any schedules or grant publishing permission.
+
+To override the default, add or edit a project and select **Run mode** below **Project type**. Choose **App default** to follow the default again. This choice is independent of **Use App Default** for schedules. Local-only projects have no run mode.
 
 - **Report only** saves the result in **History** and shows it under **Recent reports**. It leaves pending reviews alone, even if Pi finds no changes.
 - **Manual review** queues proposed changes under **Changes to review**. You can apply a validated patch locally or open a pull request.
@@ -59,7 +61,23 @@ Upkeep follows Pi’s defaults unless you override them in **Settings → Pi Mod
 
 **Start Run** returns you to the dashboard. You can close the panel, browse reports or start a second project. A spinner marks each running project. You can run up to two different projects at once.
 
+During automatic publishing, the project shows **Publishing…** and then **Waiting for GitHub…** while the PR awaits checks or reviews. Open the report for the PR link. Only interrupted writes with an unconfirmed result show **Check outcome**.
+
 When a run finishes, Upkeep updates the dashboard and History without changing your screen. Wait for a project to finish before editing it or starting it again. You can quit Upkeep when both runs have finished.
+
+## Schedules and notifications
+
+Choose **Settings → Default Schedule** to set the schedule for existing and new linked projects on this Mac. The default starts on **Manual**. Select **Daily**, **Weekly** or **Monthly**, choose the local time and day, then select **Save Schedule**. In shorter months, Upkeep uses the last day if needed.
+
+To make an exception, open the project, choose **Schedule…** and turn off **Use App Default**. Choose **Manual** to opt out or set a custom schedule. Changes to the app default won’t affect either choice. Turn **Use App Default** back on and save to follow the default again.
+
+The project screen shows the next run or a missing approval. Scheduled runs use the project’s mode if set, otherwise the app default. They use the saved prompt, notes and Pi settings. One-off overrides don’t change the schedule. For either PR mode, approve the account, repository and action through **New Run…** first. Changing the linked repository clears a custom schedule. Projects using the default follow it after GitHub verifies the new repository.
+
+Upkeep checks for due projects every minute, on launch and when the Mac wakes. It runs a missed schedule once, even after several missed intervals. If two projects are busy, other projects wait. Upkeep can’t run while closed or asleep. Enable **Open Upkeep at login** in Settings to resume after signing in.
+
+If the GitHub or Apple Container setup check fails, Upkeep retries twice at 15-minute intervals. It never retries failed tests or writes. Scheduled PR runs skip repositories with open Upkeep PRs or unconfirmed actions. Check the report and GitHub before dismissing an unresolved review.
+
+In **Settings**, enable **Notify when a run finishes** and allow macOS notifications. Each manual or scheduled result shows the project name and outcome, without logs or prompts. Upkeep doesn’t notify for individual setup retries. Schedules and notification settings stay on this Mac.
 
 ## Automatic checks
 

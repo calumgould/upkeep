@@ -5,6 +5,9 @@ enum Page: Hashable {
     case projectHistory(Project)
     case project(Project)
     case preview(Project)
+    case schedule(Project)
+    case defaultSchedule
+    case defaultRunMode
     case maintenance(ReportSummary)
     case settings
     case checkSetup
@@ -17,6 +20,9 @@ enum Page: Hashable {
         case .projectHistory: "Project History"
         case .project(let project): project.name
         case .preview: "New Run"
+        case .schedule: "Schedule"
+        case .defaultSchedule: "Default Schedule"
+        case .defaultRunMode: "Default Run Mode"
         case .maintenance: "Maintenance Report"
         case .settings: "Settings"
         case .checkSetup: "Check Setup"
@@ -88,6 +94,28 @@ struct Panel: View {
                     MaintenanceReportView(model: model, report: current, path: $path).id(current)
                 case .project(let project):
                     ProjectReview(model: model, project: project, path: $path)
+                case .schedule(let project):
+                    PanelHeader(path: $path) {}
+                    ScheduleView(
+                        model: model,
+                        project: project,
+                        path: $path,
+                        schedule: model.schedules.entries[project.id]?.schedule ?? Schedule(),
+                        useDefault: model.schedules.usesDefault(project.id)
+                    )
+                    .id(project.id)
+                case .defaultRunMode:
+                    PanelHeader(path: $path) {}
+                    DefaultRunModeView(model: model, path: $path, mode: model.defaultRunMode)
+                case .defaultSchedule:
+                    PanelHeader(path: $path) {}
+                    ScheduleView(
+                        model: model,
+                        project: nil,
+                        path: $path,
+                        schedule: model.schedules.defaultSchedule,
+                        useDefault: false
+                    )
                 case .preview(let project):
                     PanelHeader(path: $path) {}
 
@@ -98,7 +126,7 @@ struct Panel: View {
                             target: target,
                             path: $path,
                             prompt: target.prompt,
-                            runMode: project.defaultRunMode
+                            runMode: model.runMode(for: project)
                         )
                     }
                 case .settings: SettingsView(model: model, path: $path)
@@ -124,7 +152,8 @@ struct Panel: View {
         .background(.regularMaterial)
         .onChange(of: model.projects, initial: true) {
             switch path.last {
-            case .project(let project), .preview(let project), .projectHistory(let project):
+            case .project(let project), .preview(let project), .projectHistory(let project),
+                .schedule(let project):
                 if !model.projects.contains(project) { path = [] }
             default: break
             }
