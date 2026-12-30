@@ -3,7 +3,9 @@ set -eu
 cd "$SRCROOT/.."
 
 resources="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Maintenance"
-for path in Engine Engine/dist Engine/dist/index.mjs Engine/dist/workspace.mjs "$resources"; do
+setup="$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Setup"
+for path in Engine Engine/dist Engine/dist/index.mjs Engine/dist/workspace.mjs \
+    Engine/container Engine/container/Containerfile "$resources" "$setup" "$setup/Containerfile"; do
     if [ -L "$path" ]; then
         echo "error: Use a local path, not a symbolic link: $path" >&2
         exit 1
@@ -23,7 +25,8 @@ export PATH="$HOME/.nvm/versions/node/v$version/bin:$PATH"
 cd Engine
 corepack yarn build
 
-mkdir -p "$resources"
+mkdir -p "$resources" "$setup"
+install -m 644 container/Containerfile "$setup/Containerfile"
 extra=$(find "$resources" -mindepth 1 ! -name index.mjs ! -name workspace.mjs -print)
 if [ -n "$extra" ]; then
     echo "error: Unexpected engine files. Choose Product > Clean Build Folder and rebuild." >&2

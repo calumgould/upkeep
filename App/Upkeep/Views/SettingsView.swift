@@ -54,6 +54,8 @@ struct SettingsView: View {
         .padding(Dimens.Spacing.cardInset)
         .card()
 
+        UpdateSettings(model: model)
+
         settingsButton(.checkSetup, symbol: "checkmark.circle")
             .disabled(!model.canStart)
             .help("Contacts GitHub to check your sign-in")

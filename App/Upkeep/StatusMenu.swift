@@ -110,6 +110,7 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
         model.notify = RunNotifications.send
+        _ = Updates.controller
 
         let button = item.button
         button?.target = self
@@ -119,6 +120,11 @@ final class StatusMenu: NSObject, NSApplicationDelegate, NSWindowDelegate {
         let navigation = Binding(get: { self.path }, set: navigate)
         panel = StatusPanel(content: Panel(model: model, path: navigation, close: closePanel))
         panel?.delegate = self
+
+        if model.firstLaunch {
+            path = [.settings, .checkSetup]
+            showPanel()
+        }
 
         NSWorkspace.shared.notificationCenter.addObserver(
             self,

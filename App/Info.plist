@@ -9,6 +9,14 @@
     <key>CFBundleShortVersionString</key><string>$(MARKETING_VERSION)</string>
     <key>CFBundleVersion</key><string>$(CURRENT_PROJECT_VERSION)</string>
     <key>LSUIElement</key><true/>
+    <key>SUFeedURL</key><string>https://github.com/calumgould/upkeep/releases/latest/download/appcast.xml</string>
+    <key>SUPublicEDKey</key><string>$(UPKEEP_SPARKLE_PUBLIC_KEY)</string>
+    <key>SURequireSignedFeed</key><true/>
+    <key>SUVerifyUpdateBeforeExtraction</key><true/>
+    <key>SURequireFeedBundleIdentifier</key><true/>
+    <key>SUEnableAutomaticChecks</key><false/>
+    <key>SUAllowsAutomaticUpdates</key><false/>
+    <key>SUSendProfileInfo</key><false/>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSDocumentsFolderUsageDescription</key><string>Upkeep reads files in project folders you choose and imports your selected logos.</string>
 </dict>

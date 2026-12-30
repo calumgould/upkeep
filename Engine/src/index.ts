@@ -10,7 +10,7 @@ import { messageFor, PreviewError } from '#src/utils/errors'
 
 import preview from './preview.ts'
 import review from './review.ts'
-import checkSetup from './setup.ts'
+import checkSetup, { buildImage } from './setup.ts'
 
 const handle = async (command: z.infer<typeof request>) => {
   switch (command.action) {
@@ -18,6 +18,8 @@ const handle = async (command: z.infer<typeof request>) => {
       return piModels()
     case 'checkSetup':
       return checkSetup()
+    case 'buildImage':
+      return buildImage()
     case 'githubOwner':
       return { owner: githubOwner() }
     case 'pullRequestTarget': {

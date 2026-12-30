@@ -4,16 +4,9 @@ A Mac menu bar app for reviewing dependency updates. Pi works on a disposable co
 
 ## Setup
 
-Use an Apple silicon Mac with macOS 27 or later, Node.js 26, GitHub CLI, Pi CLI 1.11 or later in the 1.x series, and Apple Container. Sign in to GitHub and Pi.
+Use an Apple silicon Mac with macOS 27 or later. Download the `.dmg` from [GitHub Releases](https://github.com/calumgould/upkeep/releases/latest) when available, or [build from source](docs/setup.md#build-and-test). Drag Upkeep to Applications and open it there. The app isn’t notarised. Read the [first-launch guidance](docs/setup.md#install-from-a-disk-image) if macOS blocks it.
 
-From the repository root, start Apple Container and build the Node.js and PostgreSQL image:
-
-```sh
-container system start
-container build --tag upkeep:node26-pg15 --file Engine/container/Containerfile Engine/container
-```
-
-Open Upkeep and choose **Settings → Check Setup**. To build the app yourself, see [Build and test](docs/setup.md#build-and-test).
+Upkeep opens in the menu bar. Follow **Check Setup** to install Node.js 26, GitHub CLI, Pi CLI and Apple Container. Sign in to GitHub and Pi, then choose **Build Image…**. You don’t need to clone this repository to use a release.
 
 ## First run
 
@@ -30,3 +23,4 @@ Set a [default schedule](docs/projects.md#schedules-and-notifications) in **Sett
 - [Setup, builds and troubleshooting](docs/setup.md)
 - [Projects, prompts and reports](docs/projects.md)
 - [How runs work](docs/engine.md)
+- [Building and publishing releases](docs/releases.md)

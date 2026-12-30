@@ -39,6 +39,20 @@ const preview: Preview = {
   thinking: 'medium',
 }
 
+test('image setup accepts only the bundled recipe, not caller-supplied build options', () => {
+  const build = { action: 'buildImage' }
+  assert(request.safeParse(build).success)
+
+  for (const fields of [
+    { file: '/tmp/recipe' },
+    { context: '/' },
+    { tag: 'other' },
+    { args: ['--ssh'] },
+  ]) {
+    assert(!request.safeParse({ ...build, ...fields }).success)
+  }
+})
+
 test('only explicit previews of a named repository can start work', () => {
   for (const preset of ['react', 'expo', 'node', 'monorepo']) {
     const target = { ...preview, preset }

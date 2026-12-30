@@ -17,6 +17,8 @@ final class Dashboard {
     var editorError: String?
     var choosingEditor = false
     var reviewing = false
+    private(set) var buildingImage = false
+    private(set) var imageBuildError: String?
 
     @ObservationIgnored var notify: (String, String) -> Void = { _, _ in }
     @ObservationIgnored private var store: ProfileStore
@@ -25,7 +27,8 @@ final class Dashboard {
     var profileFolder: URL { store.folder }
     var preferences: Preferences? { profile?.preferences }
     var projects: [Project] { preferences?.projects ?? [] }
-    var isBusy: Bool { draft != nil || choosingEditor || reviewing }
+    var firstLaunch: Bool { store.createdProfile }
+    var isBusy: Bool { draft != nil || choosingEditor || reviewing || buildingImage }
     var canStart: Bool { profile != nil && !isBusy }
     var runLimitReached: Bool { runningProjects.count >= 2 }
     var needsEditorApproval: Bool { preferences?.editor != nil && preferences?.editor != store.approvedEditor }
@@ -35,6 +38,20 @@ final class Dashboard {
         store = ProfileStore(root: root)
         schedules = ScheduleStore(root: root)
         profile = try? store.load()
+    }
+
+    func buildImage() async {
+        guard canStart, runningProjects.isEmpty else { return }
+
+        buildingImage = true
+        imageBuildError = nil
+        defer { buildingImage = false }
+
+        do {
+            try await service.buildImage()
+        } catch {
+            imageBuildError = (error as? ServiceError ?? .response).localizedDescription
+        }
     }
 
     func retryProfile() async {
@@ -230,6 +247,8 @@ final class Dashboard {
     }
 
     var status: String {
+        if buildingImage { return "Building the container image…" }
+
         if !runningProjects.isEmpty {
             let names = projects.filter { runningProjects.contains($0.id) }.map(\.name)
             return "Running: \(names.joined(separator: ", "))"
@@ -247,7 +266,7 @@ final class Dashboard {
     }
 
     var mark: MenuMark {
-        if !runningProjects.isEmpty { return .running }
+        if buildingImage || !runningProjects.isEmpty { return .running }
 
         if profile == nil || schedules.issue != nil || statusIssue != nil || !runErrors.isEmpty
             || latestPreview?.outcome == .blocked

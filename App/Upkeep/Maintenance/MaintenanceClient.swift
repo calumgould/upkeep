@@ -17,7 +17,9 @@ enum ServiceError: LocalizedError, Equatable {
 
 struct SetupChecks: Decodable {
     let node: String
+    let githubInstalled: Bool
     let github: Bool
+    let containerInstalled: Bool
     let container: Bool
     let image: Bool
     let piVersion: String?
@@ -29,7 +31,7 @@ struct MaintenanceClient: Sendable {
     private struct Request: Encodable {
         enum Action: String, Encodable {
             case githubOwner, repositories, piModels, checkSetup, preview, status, details
-            case pullRequestTarget, prepareReview, confirmReview
+            case pullRequestTarget, prepareReview, confirmReview, buildImage
         }
 
         let action: Action
@@ -60,7 +62,7 @@ struct MaintenanceClient: Sendable {
             case error, owner, repo, ownerID, repositoryID, repositories, report, reports, markdown, diff,
                 validation
             case models, defaultModel, defaultThinkingLevel, plan, confirmation, delivery
-            case node, github, container, image, piVersion, catalog, piError
+            case node, githubInstalled, github, containerInstalled, container, image, piVersion, catalog, piError
         }
 
         init(from decoder: Decoder) throws {
@@ -116,6 +118,12 @@ struct MaintenanceClient: Sendable {
 
     func checkSetup() async throws -> SetupChecks {
         try await send(Request(action: .checkSetup))
+    }
+
+    func buildImage() async throws {
+        struct Build: Decodable { let image: Bool }
+        let result: Build = try await send(Request(action: .buildImage))
+        guard result.image else { throw ServiceError.response }
     }
 
     func piModels() async throws -> PiModels {

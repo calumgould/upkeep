@@ -91,6 +91,7 @@ export const delivery = z.discriminatedUnion('state', [
 export const request = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('piModels') }),
   z.strictObject({ action: z.literal('checkSetup') }),
+  z.strictObject({ action: z.literal('buildImage') }),
   z.strictObject({ action: z.literal('githubOwner') }),
   z.strictObject({
     action: z.literal('pullRequestTarget'),

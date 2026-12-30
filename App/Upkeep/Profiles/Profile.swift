@@ -63,6 +63,7 @@ struct PullRequestTarget: Codable, Equatable {
 
 struct ProfileStore {
     let root: URL
+    private(set) var createdProfile = false
     var folder: URL { root.appending(path: "Profile", directoryHint: .isDirectory) }
 
     // A copied profile must not grant permission to launch an app.
@@ -92,7 +93,9 @@ struct ProfileStore {
         do {
             _ = try LocalFile.directory(folder)
         } catch POSIXError.ENOENT {
-            return try Profile.create(at: folder)
+            let profile = try Profile.create(at: folder)
+            createdProfile = true
+            return profile
         }
 
         return try Profile.open(folder)

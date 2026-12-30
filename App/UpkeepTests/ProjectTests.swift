@@ -33,6 +33,7 @@ func temporaryFolder() throws -> URL {
 
     #expect(profile.folder.path == support.appending(path: "Profile").path)
     #expect(profile.preferences == Preferences())
+    #expect(model.firstLaunch && !Dashboard(root: support).firstLaunch)
     #expect(model.mark == .idle && model.canStart)
     #expect(try FileManager.default.contentsOfDirectory(atPath: support.path) == ["Profile"])
 
